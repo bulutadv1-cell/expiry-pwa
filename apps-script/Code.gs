@@ -26,6 +26,8 @@
 'use strict';
 
 var SHEET_NAME = 'registrations';
+var DASHBOARD_SHEET_NAME = 'Dashboard';
+var LEGACY_EMPTY_SHEET_NAME = 'Sheet1';
 var HEADERS = [
   'id',
   'kind',
@@ -84,6 +86,7 @@ function doPost(e) {
         var nextRecords = records.slice();
         var upserted = applyUpsert_(nextRecords, payload.record);
         rewriteSheet_(sheet, nextRecords);
+        rebuildDashboardSafe_();
         return json_({ ok: true, upserts: upserted, deletes: 0 });
       }
 
@@ -96,7 +99,10 @@ function doPost(e) {
           if (records[i].id === targetId) removed += 1;
           else kept.push(records[i]);
         }
-        if (removed > 0) rewriteSheet_(sheet, kept);
+        if (removed > 0) {
+          rewriteSheet_(sheet, kept);
+          rebuildDashboardSafe_();
+        }
         return json_({ ok: true, upserts: 0, deletes: removed });
       }
 
@@ -134,7 +140,10 @@ function doPost(e) {
         changed = true;
       }
 
-      if (changed) rewriteSheet_(sheet, working);
+      if (changed) {
+        rewriteSheet_(sheet, working);
+        rebuildDashboardSafe_();
+      }
       return json_({ ok: true, upserts: upsertCount, deletes: deleteCount });
     } finally {
       lock.releaseLock();
@@ -168,7 +177,7 @@ function parsePayload_(e) {
 
 function authorize_(payload) {
   var expected = getScriptProperty_('SYNC_TOKEN');
-  if (!expected) return; // Token is optional; when SYNC_TOKEN is unset, access follows the deployment.
+  if (!expected) return;
   var provided = text_(payload.token);
   if (provided !== expected) {
     throw new Error('Invalid access token.');
@@ -200,7 +209,7 @@ function json_(body) {
 // Sheet access
 // ---------------------------------------------------------------------------
 
-function getSheet_() {
+function getSpreadsheet_() {
   var sheetId = getScriptProperty_('SHEET_ID');
   var spreadsheet = sheetId
     ? SpreadsheetApp.openById(sheetId)
@@ -210,7 +219,11 @@ function getSheet_() {
       'No spreadsheet available. Bind this script to a spreadsheet or set the SHEET_ID script property.',
     );
   }
+  return spreadsheet;
+}
 
+function getSheet_() {
+  var spreadsheet = getSpreadsheet_();
   var sheet = spreadsheet.getSheetByName(SHEET_NAME);
   if (!sheet) {
     sheet = spreadsheet.insertSheet(SHEET_NAME);
@@ -220,6 +233,7 @@ function getSheet_() {
     sheet.getRange(1, 1, 1, HEADERS.length).setNumberFormat('@');
     sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
     sheet.setFrozenRows(1);
+    formatRegistrationsSheet_(sheet);
     return sheet;
   }
 
@@ -248,7 +262,7 @@ function readRecords_(sheet) {
   for (var r = 0; r < values.length; r += 1) {
     var row = values[r];
     var id = text_(row[0]);
-    if (!id) continue; // Ignore fully blank or malformed rows without an id.
+    if (!id) continue;
 
     records.push({
       id: id,
@@ -266,13 +280,11 @@ function readRecords_(sheet) {
 }
 
 function getSheetTimeZone_(sheet) {
-  // Any Date values read from the sheet were serialized in the spreadsheet's
-  // time zone; standalone scripts fall back to the script time zone.
   try {
     var parent = sheet.getParent();
     if (parent) return parent.getSpreadsheetTimeZone();
   } catch (error) {
-    // ignore and use the script time zone
+    // ignore
   }
   return Session.getScriptTimeZone() || 'UTC';
 }
@@ -308,25 +320,19 @@ function rewriteSheet_(sheet, records) {
     ]);
   }
 
-  // Rewrite columns A–I inside the script lock so dates/ids stay plain text
-  // and removed rows do not linger at the bottom. Other columns are untouched.
   var oldRowCount = Math.max(sheet.getLastRow(), 1);
   sheet.getRange(1, 1, oldRowCount, HEADERS.length).clearContent();
   var range = sheet.getRange(1, 1, values.length, HEADERS.length);
   range.setNumberFormat('@');
   range.setValues(values);
   sheet.setFrozenRows(1);
+  formatRegistrationsSheet_(sheet);
 }
 
 // ---------------------------------------------------------------------------
 // Record validation & mutations
 // ---------------------------------------------------------------------------
 
-/**
- * Apply one incoming record in place. Every record with the same id (including
- * legacy duplicate rows) or the same logical key (kind + registered_date) is
- * removed, then the normalized incoming record is appended. Returns 1.
- */
 function applyUpsert_(records, raw) {
   var record = normalizeRecord_(raw);
 
@@ -367,7 +373,6 @@ function normalizeRecord_(raw) {
   var nwog7 = optionalDate_(raw.nwog_7_expiration, 'nwog_7_expiration');
   var nwog8 = optionalDate_(raw.nwog_8_expiration, 'nwog_8_expiration');
 
-  // Keep only the columns that belong to the record's kind.
   if (kind === 'NWOG') {
     ndogExpiration = '';
   } else {
@@ -427,4 +432,295 @@ function weekdayUtc_(isoDate) {
 function shortDate_(isoDate) {
   var parts = isoDate.split('-');
   return pad2_(Number(parts[2])) + ' ' + MONTHS_SHORT[Number(parts[1]) - 1];
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard & styling (Jibyar-inspired)
+// ---------------------------------------------------------------------------
+
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi()
+      .createMenu('Expiry PWA')
+      .addItem('بازسازی داشبورد', 'rebuildExpiryDashboard')
+      .addItem('مرتب‌سازی بر اساس نزدیک‌ترین انقضا', 'sortRegistrationsByExpiry_')
+      .addToUi();
+  } catch (err) {
+    // ignore outside UI context
+  }
+}
+
+/**
+ * Safely rebuild the dashboard after a successful mutation.
+ * Errors are logged but never propagated so the PWA response is not broken.
+ */
+function rebuildDashboardSafe_() {
+  try {
+    rebuildExpiryDashboard();
+  } catch (err) {
+    Logger.log('Dashboard rebuild failed (non-fatal): ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+function rebuildExpiryDashboard() {
+  var ss = getSpreadsheet_();
+  var regSheet = getSheet_();
+  var dashSheet = ss.getSheetByName(DASHBOARD_SHEET_NAME);
+  if (!dashSheet) {
+    dashSheet = ss.insertSheet(DASHBOARD_SHEET_NAME, 0);
+  } else {
+    ss.setActiveSheet(dashSheet);
+    ss.moveActiveSheet(1);
+  }
+
+  formatRegistrationsSheet_(regSheet);
+  hideEmptyLegacySheet_(ss, regSheet);
+
+  var records = readRecords_(regSheet);
+  var today = startOfToday_();
+
+  var stats = { total: records.length, expired: 0, soon: 0, active: 0 };
+  var rows = [];
+
+  for (var i = 0; i < records.length; i += 1) {
+    var r = records[i];
+    var nearest = nearestExpirationDate_(r);
+    var daysLeft = nearest ? Math.round((nearest - today) / 86400000) : null;
+    var status = 'بدون انقضا';
+
+    if (daysLeft !== null) {
+      if (daysLeft < 0) {
+        status = 'منقضی‌شده';
+        stats.expired += 1;
+      } else if (daysLeft <= 3) {
+        status = 'نزدیک انقضا';
+        stats.soon += 1;
+      } else {
+        status = 'فعال';
+        stats.active += 1;
+      }
+    }
+
+    rows.push({
+      display_name: r.display_name,
+      kind: r.kind,
+      registered_date: r.registered_date,
+      nearest_str: nearest ? formatIsoDate_(nearest) : '-',
+      days_left: daysLeft === null ? 999999 : daysLeft,
+      days_label: daysLeft === null ? '-' : String(daysLeft),
+      status: status,
+    });
+  }
+
+  rows.sort(function (a, b) {
+    return a.days_left - b.days_left;
+  });
+
+  dashSheet.clear();
+  dashSheet.setRightToLeft(true);
+  dashSheet.setHiddenGridlines(false);
+
+  var maxCols = 6;
+  var maxRows = Math.max(rows.length + 10, 26);
+  var canvas = dashSheet.getRange(1, 1, maxRows, maxCols);
+  canvas.setBackground('#f1f5f9').setFontFamily('Vazir').setVerticalAlignment('middle');
+
+  // Row 1: Title banner
+  dashSheet.getRange('A1:F1').merge()
+    .setValue('داشبورد انقضا و وضعیت ثبت‌ها — Expiry PWA')
+    .setBackground('#065f46')
+    .setFontColor('#ffffff')
+    .setFontSize(15)
+    .setFontWeight('bold')
+    .setHorizontalAlignment('center');
+  dashSheet.setRowHeight(1, 42);
+
+  // Row 2: Subtitle strip
+  dashSheet.getRange('A2:F2').merge()
+    .setValue('تاریخ امروز: ' + formatIsoDate_(today) + ' | مرتب‌شده بر اساس نزدیک‌ترین انقضا | منبع: registrations')
+    .setBackground('#d1fae5')
+    .setFontColor('#064e3b')
+    .setFontSize(10)
+    .setHorizontalAlignment('center');
+  dashSheet.setRowHeight(2, 26);
+
+  dashSheet.setRowHeight(3, 10);
+
+  // Row 4-5: KPI cards
+  var kpis = [
+    { label: 'کل ثبت‌ها', val: stats.total, bg: '#e2e8f0', fg: '#0f172a', colStart: 1, colEnd: 1 },
+    { label: 'منقضی‌شده', val: stats.expired, bg: '#fee2e2', fg: '#991b1b', colStart: 2, colEnd: 2 },
+    { label: 'نزدیک انقضا (≤۳ روز)', val: stats.soon, bg: '#fef3c7', fg: '#92400e', colStart: 3, colEnd: 4 },
+    { label: 'فعال', val: stats.active, bg: '#dcfce7', fg: '#166534', colStart: 5, colEnd: 6 },
+  ];
+
+  dashSheet.setRowHeight(4, 26);
+  dashSheet.setRowHeight(5, 36);
+
+  for (var k = 0; k < kpis.length; k += 1) {
+    var card = kpis[k];
+    var lblRange = dashSheet.getRange(4, card.colStart, 1, card.colEnd - card.colStart + 1);
+    var valRange = dashSheet.getRange(5, card.colStart, 1, card.colEnd - card.colStart + 1);
+    if (card.colEnd > card.colStart) {
+      lblRange.merge();
+      valRange.merge();
+    }
+    lblRange.setValue(card.label).setBackground(card.bg).setFontColor(card.fg)
+      .setFontWeight('bold').setHorizontalAlignment('center')
+      .setBorder(true, true, false, true, false, false, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+    valRange.setValue(card.val).setBackground('#ffffff').setFontColor(card.fg)
+      .setFontSize(16).setFontWeight('bold').setHorizontalAlignment('center')
+      .setBorder(false, true, true, true, false, false, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+  }
+
+  dashSheet.setRowHeight(6, 12);
+
+  // Row 7: Section header
+  dashSheet.getRange('A7:F7').merge()
+    .setValue('جدول وضعیت انقضا (بر اساس نزدیک‌ترین تاریخ)')
+    .setBackground('#0f172a')
+    .setFontColor('#ffffff')
+    .setFontSize(11)
+    .setFontWeight('bold')
+    .setHorizontalAlignment('center');
+  dashSheet.setRowHeight(7, 30);
+
+  // Row 8: Table headers
+  var tableHeaders = ['نام نمایشی', 'نوع', 'تاریخ ثبت', 'نزدیک‌ترین انقضا', 'روز مانده', 'وضعیت'];
+  dashSheet.getRange(8, 1, 1, 6).setValues([tableHeaders])
+    .setBackground('#1e3a8a')
+    .setFontColor('#ffffff')
+    .setFontWeight('bold')
+    .setHorizontalAlignment('center')
+    .setBorder(true, true, true, true, true, true, '#94a3b8', SpreadsheetApp.BorderStyle.SOLID);
+  dashSheet.setRowHeight(8, 30);
+
+  if (rows.length > 0) {
+    var tableValues = rows.map(function (item) {
+      return [
+        item.display_name,
+        item.kind,
+        item.registered_date,
+        item.nearest_str,
+        item.days_label,
+        item.status,
+      ];
+    });
+    var dataRange = dashSheet.getRange(9, 1, tableValues.length, 6);
+    dataRange.setValues(tableValues)
+      .setHorizontalAlignment('center')
+      .setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+    for (var rIdx = 0; rIdx < rows.length; rIdx += 1) {
+      var rowNum = 9 + rIdx;
+      dashSheet.setRowHeight(rowNum, 26);
+      var zebraBg = rIdx % 2 === 0 ? '#ffffff' : '#f8fafc';
+      dashSheet.getRange(rowNum, 1, 1, 5).setBackground(zebraBg).setFontColor('#0f172a');
+
+      var st = rows[rIdx].status;
+      var bg = '#f1f5f9';
+      var fg = '#334155';
+      if (st === 'منقضی‌شده') { bg = '#fee2e2'; fg = '#991b1b'; }
+      else if (st === 'نزدیک انقضا') { bg = '#fef3c7'; fg = '#92400e'; }
+      else if (st === 'فعال') { bg = '#dcfce7'; fg = '#166534'; }
+      dashSheet.getRange(rowNum, 6).setBackground(bg).setFontColor(fg).setFontWeight('bold');
+    }
+  }
+
+  dashSheet.setFrozenRows(8);
+  var widths = [28, 15, 16, 19, 13, 17];
+  for (var w = 0; w < widths.length; w += 1) {
+    dashSheet.setColumnWidth(w + 1, widths[w] * 7);
+  }
+}
+
+function sortRegistrationsByExpiry_() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(LOCK_TIMEOUT_MS);
+  try {
+    var sheet = getSheet_();
+    var records = readRecords_(sheet);
+    records.sort(function (a, b) {
+      var da = nearestExpirationDate_(a);
+      var db = nearestExpirationDate_(b);
+      var ta = da ? da.getTime() : 9e15;
+      var tb = db ? db.getTime() : 9e15;
+      return ta - tb;
+    });
+    rewriteSheet_(sheet, records);
+    rebuildExpiryDashboard();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function formatRegistrationsSheet_(sheet) {
+  var lastRow = Math.max(sheet.getLastRow(), 1);
+  sheet.setRightToLeft(false);
+  sheet.setFrozenRows(1);
+  sheet.getRange(1, 1, 1, HEADERS.length)
+    .setBackground('#0f172a')
+    .setFontColor('#ffffff')
+    .setFontFamily('Vazir')
+    .setFontWeight('bold')
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+  sheet.setRowHeight(1, 32);
+
+  if (lastRow > 1) {
+    var body = sheet.getRange(2, 1, lastRow - 1, HEADERS.length);
+    body.setFontFamily('Vazir')
+      .setVerticalAlignment('middle')
+      .setBorder(true, true, true, true, true, true, '#e2e8f0', SpreadsheetApp.BorderStyle.SOLID);
+    for (var r = 2; r <= lastRow; r += 1) {
+      sheet.setRowHeight(r, 25);
+      sheet.getRange(r, 1, 1, HEADERS.length)
+        .setBackground(r % 2 === 0 ? '#ffffff' : '#f8fafc');
+    }
+  }
+}
+
+function hideEmptyLegacySheet_(ss, regSheet) {
+  var legacy = ss.getSheetByName(LEGACY_EMPTY_SHEET_NAME);
+  if (!legacy || legacy.getSheetId() === regSheet.getSheetId()) return;
+  if (legacy.getLastRow() === 0 && legacy.getLastColumn() === 0) {
+    legacy.hideSheet();
+  }
+}
+
+function nearestExpirationDate_(record) {
+  var fields = [
+    record.ndog_expiration,
+    record.nwog_5_expiration,
+    record.nwog_7_expiration,
+    record.nwog_8_expiration,
+  ];
+  var best = null;
+  for (var i = 0; i < fields.length; i += 1) {
+    var d = parseIsoDateLocal_(fields[i]);
+    if (d && (!best || d.getTime() < best.getTime())) best = d;
+  }
+  return best;
+}
+
+function parseIsoDateLocal_(iso) {
+  if (!isValidIsoDate_(iso)) return null;
+  var p = iso.split('-');
+  return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+}
+
+function startOfToday_() {
+  var now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+function formatIsoDate_(date) {
+  return (
+    date.getFullYear() +
+    '-' +
+    pad2_(date.getMonth() + 1) +
+    '-' +
+    pad2_(date.getDate())
+  );
 }

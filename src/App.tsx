@@ -579,8 +579,7 @@ export default function App() {
 
             {/* Quick filter & sort controls */}
             <div className="list-controls">
-              <div className="list-controls__top">
-                {/* Status filter segmented + direction toggle */}
+              <div className="list-controls__bar">
                 <div className="segmented" role="group" aria-label="Status filter">
                   {([
                     ['ALL', 'All'],
@@ -616,27 +615,25 @@ export default function App() {
                     Reset
                   </button>
                 )}
-              </div>
-
-              {/* Kind filter chips */}
-              <div className="chip-row" role="group" aria-label="Type filter">
-                <button
-                  type="button"
-                  className={`filter-chip${listControls.kindFilter === 'ALL' ? ' is-active' : ''}`}
-                  onClick={() => updateControl('kindFilter', 'ALL')}
-                >
-                  All types
-                </button>
-                {availableKinds.map((k) => (
+                <div className="chip-row" role="group" aria-label="Type filter">
                   <button
-                    key={k}
                     type="button"
-                    className={`filter-chip${listControls.kindFilter === k ? ' is-active' : ''}`}
-                    onClick={() => updateControl('kindFilter', k)}
+                    className={`filter-chip${listControls.kindFilter === 'ALL' ? ' is-active' : ''}`}
+                    onClick={() => updateControl('kindFilter', 'ALL')}
                   >
-                    {k}
+                    All types
                   </button>
-                ))}
+                  {availableKinds.map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`filter-chip${listControls.kindFilter === k ? ' is-active' : ''}`}
+                      onClick={() => updateControl('kindFilter', k)}
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 

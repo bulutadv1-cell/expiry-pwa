@@ -491,6 +491,12 @@ p {
   font-size: 12px;
 }
 
+.input--sm {
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+}
+
 input[type="date"]::-webkit-calendar-picker-indicator {
   cursor: pointer;
   filter: invert(0.72);
@@ -1244,6 +1250,19 @@ select.input option {
   margin-bottom: 12px;
 }
 
+/* Quick filter & sort controls */
+.list-controls {
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.list-controls__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
 .filters {
   display: flex;
   flex-direction: column;
@@ -1321,6 +1340,8 @@ select.input option {
 .chip-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  flex: 1 1 auto;
   gap: 6px;
 }
 
