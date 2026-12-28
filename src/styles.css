@@ -1948,9 +1948,12 @@ select.input option {
     align-items: center;
     min-height: 56px;
     padding-bottom: max(env(safe-area-inset-bottom), 8px);
-    padding-top: 6px;
+    padding-top: 8px;
+    gap: 6px;
     border-top: 1px solid var(--line);
-    background: var(--panel);
+    background: rgba(18, 20, 23, 0.96);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     z-index: 50;
   }
 
@@ -1961,14 +1964,18 @@ select.input option {
     justify-content: center;
     width: 100%;
     gap: 4px;
-    padding: 6px 10px;
+    padding: 8px 6px;
+    min-height: 52px;
+    background: transparent;
+    border: none;
+    border-radius: 10px;
     color: var(--muted);
     text-decoration: none;
     font-size: 9.5px;
     font-weight: 700;
     letter-spacing: 0.04em;
-    border-radius: var(--radius-sm);
-    transition: background-color 0.15s ease, color 0.15s ease;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
   }
 
   .bottom-nav__item:active {
@@ -1977,7 +1984,7 @@ select.input option {
 
   .bottom-nav__item--active {
     color: var(--text);
-    background: rgba(238, 106, 60, 0.08);
+    background: rgba(255, 255, 255, 0.07);
   }
 
   .bottom-nav__item svg {
