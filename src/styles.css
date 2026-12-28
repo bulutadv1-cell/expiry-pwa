@@ -1362,6 +1362,15 @@ select.input option {
   gap: 10px;
 }
 
+@media (min-width: 1024px) {
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+}
+
 .reg-card {
   position: relative;
   display: flex;
@@ -1926,10 +1935,6 @@ select.input option {
     display: none;
   }
 
-  .show-on-mobile.block {
-    display: block !important;
-  }
-
   .page {
     padding-bottom: 88px;
   }
@@ -1938,10 +1943,10 @@ select.input option {
     position: fixed;
     inset-inline: 0;
     bottom: 0;
-    display: flex;
-    justify-content: space-around;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: center;
-    height: 56px;
+    min-height: 56px;
     padding-bottom: max(env(safe-area-inset-bottom), 8px);
     padding-top: 6px;
     border-top: 1px solid var(--line);
@@ -1953,6 +1958,8 @@ select.input option {
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
+    width: 100%;
     gap: 4px;
     padding: 6px 10px;
     color: var(--muted);
@@ -1976,6 +1983,10 @@ select.input option {
   .bottom-nav__item svg {
     width: 20px;
     height: 20px;
+  }
+
+  .notice {
+    bottom: calc(74px + env(safe-area-inset-bottom));
   }
 }
 

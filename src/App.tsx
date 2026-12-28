@@ -122,6 +122,16 @@ export default function App() {
     return nextToday;
   }, []);
 
+  // Sync bottom navigation index with filter tab and settings modal state.
+  useEffect(() => {
+    if (settingsOpen) {
+      setBottomNavIndex(2);
+      return;
+    }
+    if (filterTab === 'open') setBottomNavIndex(0);
+    else if (filterTab === 'all') setBottomNavIndex(1);
+  }, [filterTab, settingsOpen]);
+
   // -------------------------------------------------------------------------
   // Sync queue: push pending ops, pull remote, merge. No polling / no timers.
   // -------------------------------------------------------------------------
