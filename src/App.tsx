@@ -547,6 +547,7 @@ export default function App() {
 
         <div className="workspace">
           <div className="stack">
+            <RadarChart views={views} today={today} />
             <AddRegistration
               settings={state.settings}
               autoDeleteExpired={state.settings.autoDeleteExpired}
@@ -554,7 +555,6 @@ export default function App() {
               existing={state.records}
               onAdd={handleAdd}
             />
-            <RadarChart views={views} today={today} />
           </div>
 
           <section className="panel list-panel" aria-labelledby="registrations-title">
