@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddRegistration } from './components/AddRegistration';
-import { CloseIcon, DownloadIcon, LogoMark, SlidersIcon, SyncIcon } from './components/Icons';
+import {
+  CloseIcon,
+  DownloadIcon,
+  HomeIcon,
+  LogoMark,
+  MenuIcon,
+  MoonIcon,
+  PinIcon,
+  SettingsIcon,
+  SunIcon,
+  SyncIcon,
+  TrashIcon,
+  XIcon,
+} from './components/Icons';
 import { RadarChart } from './components/RadarChart';
 import { RegistrationCard } from './components/RegistrationCard';
 import { SettingsModal } from './components/SettingsModal';
@@ -31,6 +44,7 @@ import {
   purgeExpiredLocally,
   saveState,
 } from './lib/storage';
+import { runAutoRegister, type AutoRegisterResult } from './lib/autoRegister';
 import type { AppState } from './lib/storage';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -51,6 +65,17 @@ function loadInitialState(): AppState {
   if (purged.removed.length === 0) return loaded;
   saveState(purged.state);
   return purged.state;
+}
+
+function loadTheme(): 'dark' | 'light' {
+  if (typeof localStorage === 'undefined') return 'dark';
+  try {
+    const raw = localStorage.getItem('expiry-pwa:theme');
+    if (raw === 'dark' || raw === 'light') return raw;
+  } catch {
+    // fall through to default
+  }
+  return 'dark';
 }
 
 interface StatTileProps {
@@ -80,6 +105,9 @@ export default function App() {
 
   const [today, setToday] = useState<ISODate>(() => todayISOInTimeZone(state.settings.timezone));
   const todayRef = useRef(today);
+
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine,
@@ -222,25 +250,60 @@ export default function App() {
     return purged.removed.length;
   }, [refreshToday, updateState]);
 
-  // On open: evaluate today, then pull/push if a sheet is configured.
+  // Persist theme and apply data-theme attribute.
   useEffect(() => {
-    refreshToday();
-    if (stateRef.current.settings.sheetUrl.trim() && navigator.onLine) {
-      void performSyncRef.current(true);
+    try {
+      localStorage.setItem('expiry-pwa:theme', theme);
+    } catch {
+      // ignore
     }
-  }, [refreshToday]);
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  // Unified startup / reconnect / visibility trigger:
+  //   1. refresh today
+  //   2. auto-register (backfill) — if enabled
+  //   3. auto-delete expired — if enabled
+  //   4. sync with sheet — if configured and online
+  const handleStartupTriggers = useCallback(async (announce = false): Promise<void> => {
+    refreshToday();
+
+    // 2. Auto-register first (backfill), before expired purge.
+    if (stateRef.current.settings.autoRegisterDue) {
+      const result: AutoRegisterResult = runAutoRegister(
+        stateRef.current,
+        stateRef.current.settings,
+      );
+      if (result.created.length > 0) {
+        updateState(() => result.state);
+      }
+    }
+
+    // 3. Auto-delete expired locally.
+    const removed = applyAutoDeleteLocal();
+    if (removed > 0 && !announce) {
+      setNotice({
+        tone: 'success',
+        text: `Removed ${removed} expired ${pl(removed, 'registration')}.`,
+      });
+    }
+
+    // 4. Sync with sheet if configured and online.
+    if (stateRef.current.settings.sheetUrl.trim() && navigator.onLine) {
+      void performSyncRef.current(true, announce);
+    }
+  }, [refreshToday, applyAutoDeleteLocal, updateState]);
+
+  // On open.
+  useEffect(() => {
+    void handleStartupTriggers(false);
+  }, [handleStartupTriggers]);
 
   // Event-driven triggers only: reconnect and returning to the app.
   useEffect(() => {
     const handleOnline = () => {
       setOnline(true);
-      refreshToday();
-      const removed = applyAutoDeleteLocal();
-      if (stateRef.current.settings.sheetUrl.trim()) {
-        void performSyncRef.current(true);
-      } else if (removed > 0) {
-        setNotice({ tone: 'success', text: `Removed ${removed} expired ${pl(removed, 'registration')}.` });
-      }
+      void handleStartupTriggers(false);
     };
 
     const handleOffline = () => setOnline(false);
@@ -248,13 +311,7 @@ export default function App() {
     const handleVisibility = () => {
       if (document.visibilityState !== 'visible') return;
       setOnline(navigator.onLine);
-      refreshToday();
-      const removed = applyAutoDeleteLocal();
-      if (stateRef.current.settings.sheetUrl.trim() && navigator.onLine) {
-        void performSyncRef.current(true);
-      } else if (removed > 0) {
-        setNotice({ tone: 'success', text: `Removed ${removed} expired ${pl(removed, 'registration')}.` });
-      }
+      void handleStartupTriggers(false);
     };
 
     window.addEventListener('online', handleOnline);
@@ -265,7 +322,7 @@ export default function App() {
       window.removeEventListener('offline', handleOffline);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [applyAutoDeleteLocal, refreshToday]);
+  }, [handleStartupTriggers]);
 
   // PWA install prompt (browser event, no timers).
   useEffect(() => {
@@ -301,12 +358,6 @@ export default function App() {
     });
     return sortViews(filtered);
   }, [filterTab, kindFilter, views]);
-
-  const tabs: Array<{ id: 'open' | 'expired' | 'all'; label: string; count: number }> = [
-    { id: 'open', label: 'OPEN', count: counts.open },
-    { id: 'expired', label: 'EXPIRED', count: counts.expired },
-    { id: 'all', label: 'ALL', count: counts.total },
-  ];
 
   const sheetUrl = state.settings.sheetUrl.trim();
   const pendingCount = state.queue.length;
@@ -406,26 +457,15 @@ export default function App() {
     }
 
     if (stateRef.current.settings.sheetUrl.trim() && navigator.onLine) {
-      void performSyncRef.current(true, true);
+      void handleStartupTriggers(true);
     }
-  }, [refreshToday, updateState]);
+  }, [refreshToday, updateState, handleStartupTriggers]);
 
-  const handleDeleteExpiredNow = useCallback(() => {
-    const t = refreshToday();
-    const purged = purgeExpiredLocally(stateRef.current, t);
-    if (purged.removed.length === 0) {
-      setNotice({ tone: 'info', text: 'No expired registrations to delete.' });
-      return;
-    }
-    updateState(() => purged.state);
-    setNotice({
-      tone: 'success',
-      text: `Deleted ${purged.removed.length} expired ${pl(purged.removed.length, 'registration')}.`,
-    });
-    if (stateRef.current.settings.sheetUrl.trim() && navigator.onLine) {
-      void performSyncRef.current(false);
-    }
-  }, [refreshToday, updateState]);
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const toggleSidebar = useCallback(() => setSidebarOpen((prev) => !prev), []);
 
   const handleManualSync = useCallback(() => {
     if (!stateRef.current.settings.sheetUrl.trim()) {
@@ -437,9 +477,8 @@ export default function App() {
       setNotice({ tone: 'error', text: 'You are offline. Pending changes will sync when the connection returns.' });
       return;
     }
-    refreshToday();
-    void performSyncRef.current(true, true);
-  }, [refreshToday]);
+    void handleStartupTriggers(true);
+  }, [handleStartupTriggers]);
 
   const handleInstall = useCallback(async () => {
     if (!installPrompt) return;
@@ -476,6 +515,15 @@ export default function App() {
           </a>
 
           <div className="topbar__actions">
+            <button
+              type="button"
+              className="btn btn--ghost"
+              aria-label="Toggle sidebar"
+              onClick={toggleSidebar}
+              title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+            >
+              <MenuIcon width={15} height={15} />
+            </button>
             <span className={`sync-badge sync-badge--${badge.tone}`} title={badge.detail} aria-live="polite">
               <span className="sync-badge__dot" aria-hidden="true" />
               <span className="sync-badge__label">{badge.label}</span>
@@ -495,12 +543,128 @@ export default function App() {
                 <DownloadIcon width={15} height={15} /> Install
               </button>
             )}
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+            >
+              {theme === 'dark' ? <SunIcon width={15} height={15} /> : <MoonIcon width={15} height={15} />}
+            </button>
             <button type="button" className="btn btn--ghost" onClick={() => setSettingsOpen(true)}>
-              <SlidersIcon width={15} height={15} /> Settings
+              <SettingsIcon width={15} height={15} /> Settings
             </button>
           </div>
         </div>
       </header>
+
+      <nav
+        className={`sidebar ${sidebarOpen ? 'is-open' : ''}`}
+        aria-label="Main navigation"
+      >
+        <div className="sidebar__head">
+          <button
+            type="button"
+            className="sidebar__close"
+            aria-label="Close sidebar"
+            onClick={() => setSidebarOpen(false)}
+            hidden={!sidebarOpen}
+          >
+            <XIcon width={16} height={16} />
+          </button>
+          <div className="sidebar__brand">
+            <span className="sidebar__brand__name">EXPIRY</span>
+            <span className="sidebar__brand__sub">Desk</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm sidebar__keep"
+            onClick={() => setSidebarOpen(true)}
+            title="Keep sidebar open"
+          >
+            <PinIcon width={14} height={14} /> Keep open
+          </button>
+        </div>
+
+        <div className="sidebar__nav">
+          <button
+            type="button"
+            className={`nav-item${filterTab === 'open' ? ' is-active' : ''}`}
+            onClick={() => setFilterTab('open')}
+            title="Open registrations"
+          >
+            <HomeIcon width={16} height={16} />
+            <span className="nav-item__label">Open</span>
+            <span className="nav-item__count">{counts.open}</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-item${filterTab === 'expired' ? ' is-active' : ''}`}
+            onClick={() => setFilterTab('expired')}
+            title="Expired registrations"
+          >
+            <TrashIcon width={16} height={16} />
+            <span className="nav-item__label">Expired</span>
+            <span className="nav-item__count">{counts.expired}</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-item${filterTab === 'all' ? ' is-active' : ''}`}
+            onClick={() => setKindFilter('ALL')}
+            title="All registrations"
+          >
+            <DownloadIcon width={16} height={16} />
+            <span className="nav-item__label">All</span>
+            <span className="nav-item__count">{counts.total}</span>
+          </button>
+        </div>
+
+        <div className="sidebar__divider" />
+
+        <div className="sidebar__kinds" role="group" aria-label="Filter by type">
+          <button
+            type="button"
+            className={`kind-item${kindFilter === 'ALL' ? ' is-active' : ''}`}
+            aria-pressed={kindFilter === 'ALL'}
+            onClick={() => setKindFilter('ALL')}
+          >
+            <span className="kind-item__dot" aria-hidden="true" />
+            <span className="kind-item__label">ALL</span>
+          </button>
+          {KINDS.map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              className={`kind-item${kindFilter === kind ? ' is-active' : ''}`}
+              aria-pressed={kindFilter === kind}
+              onClick={() => setKindFilter(kind)}
+            >
+              <span className="kind-item__dot" aria-hidden="true" />
+              <span className="kind-item__label">{kind}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="sidebar__foot">
+          <button
+            type="button"
+            className="btn btn--ghost btn--full"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          >
+            {theme === 'dark' ? <SunIcon width={14} height={14} /> : <MoonIcon width={14} height={14} />}
+            <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost btn--full"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <SettingsIcon width={14} height={14} /> Settings
+          </button>
+        </div>
+      </nav>
 
       <main className="page">
         <section className="hero" aria-label="Overview">
@@ -536,7 +700,7 @@ export default function App() {
         <div className="workspace">
           <div className="stack">
             <AddRegistration
-              rthOrgTradingDays={state.settings.rthOrgTradingDays}
+              settings={state.settings}
               autoDeleteExpired={state.settings.autoDeleteExpired}
               today={today}
               existing={state.records}
@@ -556,45 +720,6 @@ export default function App() {
               <span className="panel__meta">
                 {counts.open} open · {counts.expired} expired
               </span>
-            </div>
-
-            <div className="filters">
-              <div className="segmented" role="tablist" aria-label="Filter by state">
-                {tabs.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={filterTab === tab.id}
-                    className={`segmented__btn${filterTab === tab.id ? ' is-active' : ''}`}
-                    onClick={() => setFilterTab(tab.id)}
-                  >
-                    {tab.label}
-                    <span className="segmented__count">{tab.count}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="chip-row" role="group" aria-label="Filter by type">
-                <button
-                  type="button"
-                  className={`filter-chip${kindFilter === 'ALL' ? ' is-active' : ''}`}
-                  aria-pressed={kindFilter === 'ALL'}
-                  onClick={() => setKindFilter('ALL')}
-                >
-                  ALL
-                </button>
-                {KINDS.map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    className={`filter-chip${kindFilter === kind ? ' is-active' : ''}`}
-                    aria-pressed={kindFilter === kind}
-                    onClick={() => setKindFilter(kind)}
-                  >
-                    {kind}
-                  </button>
-                ))}
-              </div>
             </div>
 
             {visibleViews.length === 0 ? (
@@ -632,7 +757,6 @@ export default function App() {
       {settingsOpen && (
         <SettingsModal
           settings={state.settings}
-          counts={counts}
           queueLength={state.queue.length}
           lastSyncAt={state.meta.lastSyncAt}
           lastError={state.meta.lastError}
@@ -641,7 +765,6 @@ export default function App() {
           installAvailable={Boolean(installPrompt)}
           onClose={closeSettings}
           onSave={handleSaveSettings}
-          onDeleteExpired={handleDeleteExpiredNow}
           onInstall={() => void handleInstall()}
           onSyncNow={handleManualSync}
         />

@@ -7,15 +7,15 @@ import {
   kindRuleText,
   kindShortRule,
   logicalKey,
-  previewRegistration,
+  previewRegistrationWithSettings,
   validateRegistrationInput,
 } from '../lib/expiry';
-import type { Kind, Registration } from '../lib/expiry';
+import type { Kind, Registration, Settings } from '../lib/expiry';
 import { PlusIcon } from './Icons';
 import { StatusChip, StatusDot } from './StatusChip';
 
 interface Props {
-  rthOrgTradingDays: number;
+  settings: Settings;
   autoDeleteExpired: boolean;
   today: ISODate;
   existing: Registration[];
@@ -23,7 +23,7 @@ interface Props {
 }
 
 export function AddRegistration({
-  rthOrgTradingDays,
+  settings,
   autoDeleteExpired,
   today,
   existing,
@@ -37,8 +37,8 @@ export function AddRegistration({
 
   const preview = useMemo(() => {
     if (!date || validateRegistrationInput(kind, date)) return null;
-    return previewRegistration(kind, date, rthOrgTradingDays, today);
-  }, [kind, date, rthOrgTradingDays, today]);
+    return previewRegistrationWithSettings(kind, date, settings, today);
+  }, [kind, date, settings, today]);
 
   const duplicate = Boolean(
     preview &&
@@ -97,7 +97,7 @@ export function AddRegistration({
             >
               <span className="kind-option__code">{option}</span>
               <span className="kind-option__short">
-                {kindShortRule(option, rthOrgTradingDays)}
+                {kindShortRule(option, settings)}
               </span>
             </button>
           ))}
@@ -178,7 +178,7 @@ export function AddRegistration({
         Add registration
       </button>
 
-      <p className="form-rule">{kindRuleText(kind, rthOrgTradingDays)}</p>
+      <p className="form-rule">{kindRuleText(kind, settings)}</p>
     </form>
   );
 }

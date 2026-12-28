@@ -2,18 +2,30 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { deviceTimeZone, formatDateTimeInTimeZone, isValidTimeZone } from '../lib/dates';
 import {
-  MAX_RTH_ORG_TRADING_DAYS,
+  AUTO_REGISTER_LOOKBACK_DEFAULT,
+  DEFAULT_SETTINGS,
+  MAX_AUTO_REGISTER_LOOKBACK,
+  MAX_NWOG_WEEK,
+  MAX_TRADING_DAYS,
+  MIN_AUTO_REGISTER_LOOKBACK,
+  MIN_NWOG_WEEK,
   MIN_RTH_ORG_TRADING_DAYS,
   TIMEZONE_OPTIONS,
-  normalizeRthDays,
+  normalizeCutoff,
 } from '../lib/expiry';
-import type { Settings, StatusCounts } from '../lib/expiry';
+import type { Settings } from '../lib/expiry';
 import { isHttpUrl } from '../lib/sheets';
-import { CalendarIcon, CloseIcon, DownloadIcon, SheetIcon, SyncIcon, TrashIcon } from './Icons';
+import {
+  CalendarIcon,
+  CloseIcon,
+  DownloadIcon,
+  RefreshIcon,
+  SheetIcon,
+  SyncIcon,
+} from './Icons';
 
 interface Props {
   settings: Settings;
-  counts: StatusCounts;
   queueLength: number;
   lastSyncAt: string | null;
   lastError: string | null;
@@ -22,14 +34,12 @@ interface Props {
   installAvailable: boolean;
   onClose: () => void;
   onSave: (next: Settings) => void;
-  onDeleteExpired: () => void;
   onInstall: () => void;
   onSyncNow: () => void;
 }
 
 export function SettingsModal({
   settings,
-  counts,
   queueLength,
   lastSyncAt,
   lastError,
@@ -38,12 +48,20 @@ export function SettingsModal({
   installAvailable,
   onClose,
   onSave,
-  onDeleteExpired,
   onInstall,
   onSyncNow,
 }: Props) {
   const [timezone, setTimezone] = useState(settings.timezone);
   const [rthDays, setRthDays] = useState(String(settings.rthOrgTradingDays));
+  const [ndogDays, setNdogDays] = useState(String(settings.ndogTradingDays));
+  const [pfvgDays, setPfvgDays] = useState(String(settings.pfvgTradingDays));
+  const [nwogW5, setNwogW5] = useState(String(settings.nwogWeeks[0]));
+  const [nwogW7, setNwogW7] = useState(String(settings.nwogWeeks[1]));
+  const [nwogW8, setNwogW8] = useState(String(settings.nwogWeeks[2]));
+  const [lookbackDays, setLookbackDays] = useState(String(settings.autoRegisterLookbackDays));
+  const [nyGapCutoff, setNyGapCutoff] = useState(settings.nyGapCutoff);
+  const [nySessionCutoff, setNySessionCutoff] = useState(settings.nySessionCutoff);
+  const [autoRegister, setAutoRegister] = useState(settings.autoRegisterDue);
   const [autoDelete, setAutoDelete] = useState(settings.autoDeleteExpired);
   const [sheetUrl, setSheetUrl] = useState(settings.sheetUrl);
   const [syncToken, setSyncToken] = useState(settings.syncToken);
@@ -71,19 +89,36 @@ export function SettingsModal({
     };
   }, [onClose]);
 
+  const clampDays = (value: string, def: number): number => {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.min(MAX_TRADING_DAYS, Math.max(MIN_RTH_ORG_TRADING_DAYS, Math.trunc(n))) : def;
+  };
+
+  const clampWeek = (value: string, def: number): number => {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.min(MAX_NWOG_WEEK, Math.max(MIN_NWOG_WEEK, Math.trunc(n))) : def;
+  };
+
+  const clampLookback = (value: string): number => {
+    const n = Number(value);
+    return Number.isFinite(n)
+      ? Math.min(MAX_AUTO_REGISTER_LOOKBACK, Math.max(MIN_AUTO_REGISTER_LOOKBACK, Math.trunc(n)))
+      : AUTO_REGISTER_LOOKBACK_DEFAULT;
+  };
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const parsedDays = Number(rthDays);
-    if (
-      !Number.isInteger(parsedDays) ||
-      parsedDays < MIN_RTH_ORG_TRADING_DAYS ||
-      parsedDays > MAX_RTH_ORG_TRADING_DAYS
-    ) {
-      setError(
-        `RTH/ORG trading days must be a whole number from ${MIN_RTH_ORG_TRADING_DAYS} to ${MAX_RTH_ORG_TRADING_DAYS}.`,
-      );
-      return;
-    }
+
+    const parsedRth = clampDays(rthDays, settings.rthOrgTradingDays);
+    const parsedNdog = clampDays(ndogDays, settings.ndogTradingDays);
+    const parsedPfvg = clampDays(pfvgDays, settings.pfvgTradingDays);
+    const parsedW5 = clampWeek(nwogW5, settings.nwogWeeks[0]);
+    const parsedW7 = clampWeek(nwogW7, settings.nwogWeeks[1]);
+    const parsedW8 = clampWeek(nwogW8, settings.nwogWeeks[2]);
+    const parsedLookback = clampLookback(lookbackDays);
+    const parsedGap = normalizeCutoff(nyGapCutoff, DEFAULT_SETTINGS.nyGapCutoff);
+    const parsedSession = normalizeCutoff(nySessionCutoff, DEFAULT_SETTINGS.nySessionCutoff);
+
     const trimmedTimezone = timezone.trim();
     if (!isValidTimeZone(trimmedTimezone)) {
       setError('Enter a valid IANA timezone, for example Asia/Tehran or UTC.');
@@ -96,7 +131,14 @@ export function SettingsModal({
     }
     onSave({
       timezone: trimmedTimezone,
-      rthOrgTradingDays: normalizeRthDays(parsedDays),
+      rthOrgTradingDays: parsedRth,
+      ndogTradingDays: parsedNdog,
+      pfvgTradingDays: parsedPfvg,
+      nwogWeeks: [parsedW5, parsedW7, parsedW8],
+      autoRegisterLookbackDays: parsedLookback,
+      nyGapCutoff: parsedGap,
+      nySessionCutoff: parsedSession,
+      autoRegisterDue: autoRegister,
       autoDeleteExpired: autoDelete,
       sheetUrl: trimmedUrl,
       syncToken: syncToken.trim(),
@@ -167,7 +209,7 @@ export function SettingsModal({
                   type="number"
                   inputMode="numeric"
                   min={MIN_RTH_ORG_TRADING_DAYS}
-                  max={MAX_RTH_ORG_TRADING_DAYS}
+                  max={MAX_TRADING_DAYS}
                   step={1}
                   value={rthDays}
                   onChange={(event) => setRthDays(event.target.value)}
@@ -181,47 +223,184 @@ export function SettingsModal({
 
           <section className="settings-section">
             <h3 className="settings-section__title">
-              <TrashIcon width={15} height={15} /> Expired cleanup
+              <RefreshIcon width={15} height={15} /> Logic rules
             </h3>
+            <div className="field-grid">
+              <div className="field">
+                <label className="field__label" htmlFor="settings-ndog">
+                  NDOG TRADING DAYS
+                </label>
+                <input
+                  id="settings-ndog"
+                  className="input"
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_RTH_ORG_TRADING_DAYS}
+                  max={MAX_TRADING_DAYS}
+                  step={1}
+                  value={ndogDays}
+                  onChange={(event) => setNdogDays(event.target.value)}
+                />
+                <p className="field__hint">
+                  Default 5. Used for NDOG expiration and auto-register backfill.
+                </p>
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="settings-pfvg">
+                  1ST P.FVG TRADING DAYS
+                </label>
+                <input
+                  id="settings-pfvg"
+                  className="input"
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_RTH_ORG_TRADING_DAYS}
+                  max={MAX_TRADING_DAYS}
+                  step={1}
+                  value={pfvgDays}
+                  onChange={(event) => setPfvgDays(event.target.value)}
+                />
+                <p className="field__hint">
+                  Default 2. Used for 1ST P.FVG expiration and auto-register backfill.
+                </p>
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="settings-lookback">
+                  AUTO-REGISTER LOOKBACK (DAYS)
+                </label>
+                <input
+                  id="settings-lookback"
+                  className="input"
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_AUTO_REGISTER_LOOKBACK}
+                  max={MAX_AUTO_REGISTER_LOOKBACK}
+                  step={1}
+                  value={lookbackDays}
+                  onChange={(event) => setLookbackDays(event.target.value)}
+                />
+                <p className="field__hint">
+                  Default 14. How far back auto-register fills missed dates.
+                </p>
+              </div>
+            </div>
+            <div className="field-grid">
+              <div className="field">
+                <label className="field__label" htmlFor="settings-nwog-w5">
+                  NWOG WEEK 5
+                </label>
+                <input
+                  id="settings-nwog-w5"
+                  className="input"
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_NWOG_WEEK}
+                  max={MAX_NWOG_WEEK}
+                  step={1}
+                  value={nwogW5}
+                  onChange={(event) => setNwogW5(event.target.value)}
+                />
+                <p className="field__hint">Default 5.</p>
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="settings-nwog-w7">
+                  NWOG WEEK 7
+                </label>
+                <input
+                  id="settings-nwog-w7"
+                  className="input"
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_NWOG_WEEK}
+                  max={MAX_NWOG_WEEK}
+                  step={1}
+                  value={nwogW7}
+                  onChange={(event) => setNwogW7(event.target.value)}
+                />
+                <p className="field__hint">Default 7.</p>
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="settings-nwog-w8">
+                  NWOG WEEK 8
+                </label>
+                <input
+                  id="settings-nwog-w8"
+                  className="input"
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_NWOG_WEEK}
+                  max={MAX_NWOG_WEEK}
+                  step={1}
+                  value={nwogW8}
+                  onChange={(event) => setNwogW8(event.target.value)}
+                />
+                <p className="field__hint">Default 8.</p>
+              </div>
+            </div>
+            <div className="field-grid">
+              <div className="field">
+                <label className="field__label" htmlFor="settings-ny-gap">
+                  NY GAP CUTOFF (HH:MM)
+                </label>
+                <input
+                  id="settings-ny-gap"
+                  className="input input--mono"
+                  type="text"
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="18:00"
+                  value={nyGapCutoff}
+                  onChange={(event) => setNyGapCutoff(event.target.value)}
+                />
+                <p className="field__hint">
+                  Default 18:00 America/New_York. NDOG/NWOG backfill starts after this time.
+                </p>
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="settings-ny-session">
+                  NY SESSION CUTOFF (HH:MM)
+                </label>
+                <input
+                  id="settings-ny-session"
+                  className="input input--mono"
+                  type="text"
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="09:30"
+                  value={nySessionCutoff}
+                  onChange={(event) => setNySessionCutoff(event.target.value)}
+                />
+                <p className="field__hint">
+                  Default 09:30 America/New_York. 1ST P.FVG/RTH/ORG backfill starts after this time.
+                </p>
+              </div>
+            </div>
             <div className="toggle-row">
               <div>
-                <span className="toggle-row__title" id="auto-delete-label">
-                  Auto-delete expired
+                <span className="toggle-row__title" id="auto-register-label">
+                  Auto-register due
                 </span>
                 <p className="toggle-row__desc">
-                  When the app opens or syncs, expired registrations are removed from this device
-                  and from the connected Google Sheet. NWOG expires only after its 5, 7 and 8-week
-                  dates have all passed.
+                  When on, missed registrations are backfilled on app open, visibility change,
+                  reconnect, and manual sync — before expired cleanup runs.
                 </p>
               </div>
               <button
                 type="button"
                 role="switch"
-                aria-checked={autoDelete}
-                aria-labelledby="auto-delete-label"
-                className={`switch${autoDelete ? ' is-on' : ''}`}
-                onClick={() => setAutoDelete((value) => !value)}
+                aria-checked={autoRegister}
+                aria-labelledby="auto-register-label"
+                className={`switch${autoRegister ? ' is-on' : ''}`}
+                onClick={() => setAutoRegister((value) => !value)}
               >
                 <span className="switch__knob" />
               </button>
             </div>
-            <div className="cleanup-row">
-              <span className="field__hint">
-                {counts.expired === 0
-                  ? 'No expired registrations right now.'
-                  : counts.expired === 1
-                    ? '1 expired registration is stored.'
-                    : `${counts.expired} expired registrations are stored.`}
-              </span>
-              <button
-                type="button"
-                className="btn btn--ghost btn--sm"
-                onClick={onDeleteExpired}
-                disabled={counts.expired === 0}
-              >
-                <TrashIcon width={14} height={14} /> Delete expired now
-              </button>
-            </div>
+            <p className="field__hint">
+              Changing any coefficient recalculates existing records of the affected kind(s) and
+              queues them for sync. Backfill only creates records whose (kind + date) key is not
+              already present.
+            </p>
           </section>
 
           <section className="settings-section">
@@ -326,6 +505,29 @@ export function SettingsModal({
           <div className="modal__actions">
             <button type="button" className="btn btn--ghost" onClick={onClose}>
               Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => {
+                setTimezone(DEFAULT_SETTINGS.timezone);
+                setRthDays(String(DEFAULT_SETTINGS.rthOrgTradingDays));
+                setNdogDays(String(DEFAULT_SETTINGS.ndogTradingDays));
+                setPfvgDays(String(DEFAULT_SETTINGS.pfvgTradingDays));
+                setNwogW5(String(DEFAULT_SETTINGS.nwogWeeks[0]));
+                setNwogW7(String(DEFAULT_SETTINGS.nwogWeeks[1]));
+                setNwogW8(String(DEFAULT_SETTINGS.nwogWeeks[2]));
+                setLookbackDays(String(DEFAULT_SETTINGS.autoRegisterLookbackDays));
+                setNyGapCutoff(DEFAULT_SETTINGS.nyGapCutoff);
+                setNySessionCutoff(DEFAULT_SETTINGS.nySessionCutoff);
+                setAutoRegister(DEFAULT_SETTINGS.autoRegisterDue);
+                setAutoDelete(DEFAULT_SETTINGS.autoDeleteExpired);
+                setSheetUrl(DEFAULT_SETTINGS.sheetUrl);
+                setSyncToken(DEFAULT_SETTINGS.syncToken);
+                setError(null);
+              }}
+            >
+              <RefreshIcon width={14} height={14} /> Reset defaults
             </button>
             <button type="submit" className="btn btn--primary">
               <SyncIcon width={15} height={15} /> Save &amp; sync

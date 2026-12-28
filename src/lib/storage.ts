@@ -4,10 +4,15 @@ import {
   DEFAULT_SETTINGS,
   evaluateRegistration,
   logicalKey,
+  normalizeAutoRegisterLookback,
+  normalizeCutoff,
+  normalizeNdpfDays,
+  normalizeNwogWeeks,
   normalizeRthDays,
   sanitizeRecord,
-  singleExpirationFor,
+  singleExpirationForSettings,
 } from './expiry';
+import { weeklyExpirationFromSunday } from './dates';
 import type { Registration, Settings } from './expiry';
 
 export type UpsertOp = { id: string; type: 'upsert'; record: Registration; rev: number };
@@ -63,6 +68,27 @@ export function loadState(): AppState {
       timezone,
       rthOrgTradingDays: normalizeRthDays(
         Number(settingsRaw.rthOrgTradingDays ?? DEFAULT_SETTINGS.rthOrgTradingDays),
+      ),
+      ndogTradingDays: normalizeNdpfDays(
+        Number(settingsRaw.ndogTradingDays ?? DEFAULT_SETTINGS.ndogTradingDays),
+      ),
+      pfvgTradingDays: normalizeNdpfDays(
+        Number(settingsRaw.pfvgTradingDays ?? DEFAULT_SETTINGS.pfvgTradingDays),
+      ),
+      nwogWeeks: normalizeNwogWeeks(settingsRaw.nwogWeeks),
+      autoRegisterLookbackDays: normalizeAutoRegisterLookback(
+        Number(settingsRaw.autoRegisterLookbackDays ?? DEFAULT_SETTINGS.autoRegisterLookbackDays),
+      ),
+      nyGapCutoff: normalizeCutoff(
+        typeof settingsRaw.nyGapCutoff === 'string' ? settingsRaw.nyGapCutoff : DEFAULT_SETTINGS.nyGapCutoff,
+        DEFAULT_SETTINGS.nyGapCutoff,
+      ),
+      nySessionCutoff: normalizeCutoff(
+        typeof settingsRaw.nySessionCutoff === 'string' ? settingsRaw.nySessionCutoff : DEFAULT_SETTINGS.nySessionCutoff,
+        DEFAULT_SETTINGS.nySessionCutoff,
+      ),
+      autoRegisterDue: Boolean(
+        settingsRaw.autoRegisterDue ?? DEFAULT_SETTINGS.autoRegisterDue,
       ),
       autoDeleteExpired: Boolean(settingsRaw.autoDeleteExpired ?? DEFAULT_SETTINGS.autoDeleteExpired),
       sheetUrl: typeof settingsRaw.sheetUrl === 'string' ? settingsRaw.sheetUrl.trim() : '',
@@ -173,26 +199,76 @@ export function purgeExpiredLocally(
   return { state: next, removed: expired };
 }
 
-/** Apply new settings; changing RTH/ORG days recalculates existing RTH/ORG expirations. */
+/**
+ * Apply new settings. When any coefficient changes, existing records of the
+ * affected kind(s) are recalculated and queued for upsert.
+ */
 export function applySettings(state: AppState, nextSettings: Settings): AppState {
-  const days = normalizeRthDays(nextSettings.rthOrgTradingDays);
   const settings: Settings = {
     ...nextSettings,
     timezone: isValidTimeZone(nextSettings.timezone) ? nextSettings.timezone : DEFAULT_TIMEZONE,
-    rthOrgTradingDays: days,
+    rthOrgTradingDays: normalizeRthDays(nextSettings.rthOrgTradingDays),
+    ndogTradingDays: normalizeNdpfDays(nextSettings.ndogTradingDays),
+    pfvgTradingDays: normalizeNdpfDays(nextSettings.pfvgTradingDays),
+    nwogWeeks: normalizeNwogWeeks(nextSettings.nwogWeeks),
+    autoRegisterLookbackDays: normalizeAutoRegisterLookback(
+      nextSettings.autoRegisterLookbackDays,
+    ),
+    nyGapCutoff: normalizeCutoff(nextSettings.nyGapCutoff, DEFAULT_SETTINGS.nyGapCutoff),
+    nySessionCutoff: normalizeCutoff(
+      nextSettings.nySessionCutoff,
+      DEFAULT_SETTINGS.nySessionCutoff,
+    ),
+    autoRegisterDue: Boolean(nextSettings.autoRegisterDue),
+    autoDeleteExpired: Boolean(nextSettings.autoDeleteExpired),
     sheetUrl: nextSettings.sheetUrl.trim(),
     syncToken: nextSettings.syncToken.trim(),
   };
 
   let next: AppState = { ...state, settings };
 
-  if (state.settings.rthOrgTradingDays !== days) {
+  const prev = state.settings;
+  const changed =
+    prev.rthOrgTradingDays !== settings.rthOrgTradingDays ||
+    prev.ndogTradingDays !== settings.ndogTradingDays ||
+    prev.pfvgTradingDays !== settings.pfvgTradingDays ||
+    JSON.stringify(prev.nwogWeeks) !== JSON.stringify(settings.nwogWeeks);
+
+  if (changed) {
     const timestamp = new Date().toISOString();
     const recalculated = state.records.map((record) => {
-      if (record.kind !== 'RTH/ORG') return record;
-      const expiration = singleExpirationFor('RTH/ORG', record.registered_date, days);
-      if (expiration === record.ndog_expiration) return record;
-      return { ...record, ndog_expiration: expiration, updated_at: timestamp };
+      let newExpiration: ISODate | undefined;
+      let nwog5: ISODate | undefined;
+      let nwog7: ISODate | undefined;
+      let nwog8: ISODate | undefined;
+
+      if (record.kind === 'RTH/ORG') {
+        newExpiration = singleExpirationForSettings('RTH/ORG', record.registered_date, settings);
+      } else if (record.kind === 'NDOG') {
+        newExpiration = singleExpirationForSettings('NDOG', record.registered_date, settings);
+      } else if (record.kind === '1ST P.FVG') {
+        newExpiration = singleExpirationForSettings('1ST P.FVG', record.registered_date, settings);
+      } else if (record.kind === 'NWOG') {
+        const [w5, w7, w8] = settings.nwogWeeks;
+        nwog5 = weeklyExpirationFromSunday(record.registered_date, w5);
+        nwog7 = weeklyExpirationFromSunday(record.registered_date, w7);
+        nwog8 = weeklyExpirationFromSunday(record.registered_date, w8);
+      }
+
+      const same =
+        record.ndog_expiration === newExpiration &&
+        record.nwog_5_expiration === nwog5 &&
+        record.nwog_7_expiration === nwog7 &&
+        record.nwog_8_expiration === nwog8;
+      if (same) return record;
+      return {
+        ...record,
+        ndog_expiration: newExpiration,
+        nwog_5_expiration: nwog5,
+        nwog_7_expiration: nwog7,
+        nwog_8_expiration: nwog8,
+        updated_at: timestamp,
+      };
     });
     next = { ...next, records: recalculated };
     recalculated.forEach((record, index) => {

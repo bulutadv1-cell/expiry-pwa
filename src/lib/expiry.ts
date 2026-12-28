@@ -5,6 +5,7 @@ import {
   isSunday,
   isValidISODate,
   nextTradingDayAfter,
+  parseHHMM,
   shortDate,
   weekdayOf,
   weeklyExpirationFromSunday,
@@ -15,13 +16,22 @@ export const KINDS = ['NDOG', 'NWOG', '1ST P.FVG', 'RTH/ORG'] as const;
 export type Kind = (typeof KINDS)[number];
 
 /**
- * RTH/ORG rule: number of trading days after the registration (key) day.
- * Default 3, matching F:\expiration-bot-main\bot.py. It can also be changed
- * at runtime from Settings, which recalculates existing RTH/ORG records.
+ * Default rule constants (matching F:\expiration-bot-main\bot.py).
+ * All are overridable from Settings and clamped to sane ranges.
  */
 export const RTH_ORG_DEFAULT_TRADING_DAYS = 3;
+export const NDOG_TRADING_DAYS_DEFAULT = 5;
+export const PFVG_TRADING_DAYS_DEFAULT = 2;
+export const NWOG_WEEKS_DEFAULT: [number, number, number] = [5, 7, 8];
 export const MIN_RTH_ORG_TRADING_DAYS = 1;
-export const MAX_RTH_ORG_TRADING_DAYS = 10;
+export const MAX_TRADING_DAYS = 20;
+export const MIN_NWOG_WEEK = 1;
+export const MAX_NWOG_WEEK = 52;
+export const AUTO_REGISTER_LOOKBACK_DEFAULT = 14;
+export const MIN_AUTO_REGISTER_LOOKBACK = 1;
+export const MAX_AUTO_REGISTER_LOOKBACK = 30;
+export const NY_GAP_CUTOFF_DEFAULT = '18:00';
+export const NY_SESSION_CUTOFF_DEFAULT = '09:30';
 
 /** Fields persisted locally and in Google Sheets (plus updated_at for sync). */
 export interface Registration {
@@ -41,6 +51,13 @@ export const DEFAULT_TIMEZONE = 'Asia/Tehran';
 export interface Settings {
   timezone: string;
   rthOrgTradingDays: number;
+  ndogTradingDays: number;
+  pfvgTradingDays: number;
+  nwogWeeks: [number, number, number];
+  autoRegisterLookbackDays: number;
+  nyGapCutoff: string;
+  nySessionCutoff: string;
+  autoRegisterDue: boolean;
   autoDeleteExpired: boolean;
   sheetUrl: string;
   syncToken: string;
@@ -49,6 +66,13 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   timezone: DEFAULT_TIMEZONE,
   rthOrgTradingDays: RTH_ORG_DEFAULT_TRADING_DAYS,
+  ndogTradingDays: NDOG_TRADING_DAYS_DEFAULT,
+  pfvgTradingDays: PFVG_TRADING_DAYS_DEFAULT,
+  nwogWeeks: NWOG_WEEKS_DEFAULT,
+  autoRegisterLookbackDays: AUTO_REGISTER_LOOKBACK_DEFAULT,
+  nyGapCutoff: NY_GAP_CUTOFF_DEFAULT,
+  nySessionCutoff: NY_SESSION_CUTOFF_DEFAULT,
+  autoRegisterDue: true,
   autoDeleteExpired: false,
   sheetUrl: '',
   syncToken: '',
@@ -84,21 +108,59 @@ export const KIND_RULES: Record<Kind, { short: string; rule: string }> = {
   },
 };
 
-export function kindRuleText(kind: Kind, rthOrgTradingDays: number): string {
-  if (kind === 'RTH/ORG') {
-    return `The registration date is the key day; expiration is ${normalizeRthDays(rthOrgTradingDays)} trading days later (configurable in Settings).`;
+export function kindRuleText(kind: Kind, settings: Settings): string {
+  if (kind === 'NDOG') {
+    return `Expires ${settings.ndogTradingDays} trading days after registration. START is the first trading day after registration.`;
   }
-  return KIND_RULES[kind].rule;
+  if (kind === 'NWOG') {
+    const [w5, w7, w8] = settings.nwogWeeks;
+    return `Sundays only. Week 1 starts on the following Monday; expirations are the Fridays of weeks ${w5}, ${w7} and ${w8}.`;
+  }
+  if (kind === '1ST P.FVG') {
+    return `Expires ${settings.pfvgTradingDays} trading days after registration (weekends skipped).`;
+  }
+  // RTH/ORG
+  return `The registration date is the key day; expiration is ${normalizeRthDays(settings.rthOrgTradingDays)} trading days later (configurable in Settings).`;
 }
 
-export function kindShortRule(kind: Kind, rthOrgTradingDays: number): string {
-  if (kind === 'RTH/ORG') return `Key day + ${normalizeRthDays(rthOrgTradingDays)} trading days`;
-  return KIND_RULES[kind].short;
+export function kindShortRule(kind: Kind, settings: Settings): string {
+  if (kind === 'NDOG') return `+${settings.ndogTradingDays} trading days`;
+  if (kind === 'NWOG') {
+    const [w5, w7, w8] = settings.nwogWeeks;
+    return `${w5} · ${w7} · ${w8} weeks`;
+  }
+  if (kind === '1ST P.FVG') return `${settings.pfvgTradingDays} trading days after`;
+  return `Key day + ${normalizeRthDays(settings.rthOrgTradingDays)} trading days`;
 }
 
 export function normalizeRthDays(value: number): number {
   if (!Number.isFinite(value)) return RTH_ORG_DEFAULT_TRADING_DAYS;
-  return Math.min(MAX_RTH_ORG_TRADING_DAYS, Math.max(MIN_RTH_ORG_TRADING_DAYS, Math.trunc(value)));
+  return Math.min(MAX_TRADING_DAYS, Math.max(MIN_RTH_ORG_TRADING_DAYS, Math.trunc(value)));
+}
+
+export function normalizeNdpfDays(value: number): number {
+  if (!Number.isFinite(value)) return NDOG_TRADING_DAYS_DEFAULT;
+  return Math.min(MAX_TRADING_DAYS, Math.max(MIN_RTH_ORG_TRADING_DAYS, Math.trunc(value)));
+}
+
+export function normalizeNwogWeeks(value: unknown): [number, number, number] {
+  const defaultWeeks = [...NWOG_WEEKS_DEFAULT];
+  if (!Array.isArray(value) || value.length !== 3) return defaultWeeks as [number, number, number];
+  const weeks = value.map((v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(MAX_NWOG_WEEK, Math.max(MIN_NWOG_WEEK, Math.trunc(n))) : defaultWeeks[value.indexOf(v)];
+  });
+  return [weeks[0], weeks[1], weeks[2]] as [number, number, number];
+}
+
+export function normalizeAutoRegisterLookback(value: number): number {
+  if (!Number.isFinite(value)) return AUTO_REGISTER_LOOKBACK_DEFAULT;
+  return Math.min(MAX_AUTO_REGISTER_LOOKBACK, Math.max(MIN_AUTO_REGISTER_LOOKBACK, Math.trunc(value)));
+}
+
+export function normalizeCutoff(value: string, fallback: string): string {
+  const parsed = typeof value === 'string' ? parseHHMM(value) : null;
+  return parsed ? `${String(parsed.hours).padStart(2, '0')}:${String(parsed.minutes).padStart(2, '0')}` : fallback;
 }
 
 export function logicalKey(kind: Kind, registeredDate: ISODate): string {
@@ -120,10 +182,31 @@ export function singleExpirationFor(
   kind: Exclude<Kind, 'NWOG'>,
   registeredDate: ISODate,
   rthOrgTradingDays: number = RTH_ORG_DEFAULT_TRADING_DAYS,
+  ndogTradingDays?: number,
+  pfvgTradingDays?: number,
 ): ISODate {
-  if (kind === 'NDOG') return addTradingDaysAfter(registeredDate, 5);
-  if (kind === '1ST P.FVG') return addTradingDaysAfter(registeredDate, 2);
+  if (kind === 'NDOG') {
+    return addTradingDaysAfter(registeredDate, ndogTradingDays ?? NDOG_TRADING_DAYS_DEFAULT);
+  }
+  if (kind === '1ST P.FVG') {
+    return addTradingDaysAfter(registeredDate, pfvgTradingDays ?? PFVG_TRADING_DAYS_DEFAULT);
+  }
   return addTradingDaysAfter(registeredDate, normalizeRthDays(rthOrgTradingDays));
+}
+
+/** Expiration for single-expiration kinds using full settings. */
+export function singleExpirationForSettings(
+  kind: Exclude<Kind, 'NWOG'>,
+  registeredDate: ISODate,
+  settings: Settings,
+): ISODate {
+  return singleExpirationFor(
+    kind,
+    registeredDate,
+    settings.rthOrgTradingDays,
+    settings.ndogTradingDays,
+    settings.pfvgTradingDays,
+  );
 }
 
 export function newId(): string {
@@ -143,6 +226,9 @@ export function createRegistration(
   rthOrgTradingDays: number = RTH_ORG_DEFAULT_TRADING_DAYS,
   id: string = newId(),
   updatedAt: string = new Date().toISOString(),
+  ndogTradingDays?: number,
+  pfvgTradingDays?: number,
+  nwogWeeks: [number, number, number] = NWOG_WEEKS_DEFAULT,
 ): Registration {
   const base: Registration = {
     id,
@@ -153,18 +239,39 @@ export function createRegistration(
   };
 
   if (kind === 'NWOG') {
+    const [w5, w7, w8] = nwogWeeks;
     return {
       ...base,
-      nwog_5_expiration: weeklyExpirationFromSunday(registeredDate, 5),
-      nwog_7_expiration: weeklyExpirationFromSunday(registeredDate, 7),
-      nwog_8_expiration: weeklyExpirationFromSunday(registeredDate, 8),
+      nwog_5_expiration: weeklyExpirationFromSunday(registeredDate, w5),
+      nwog_7_expiration: weeklyExpirationFromSunday(registeredDate, w7),
+      nwog_8_expiration: weeklyExpirationFromSunday(registeredDate, w8),
     };
   }
 
   return {
     ...base,
-    ndog_expiration: singleExpirationFor(kind, registeredDate, rthOrgTradingDays),
+    ndog_expiration: singleExpirationFor(kind, registeredDate, rthOrgTradingDays, ndogTradingDays, pfvgTradingDays),
   };
+}
+
+/** Create a registration using full settings. */
+export function createRegistrationWithSettings(
+  kind: Kind,
+  registeredDate: ISODate,
+  settings: Settings,
+  id: string = newId(),
+  updatedAt: string = new Date().toISOString(),
+): Registration {
+  return createRegistration(
+    kind,
+    registeredDate,
+    settings.rthOrgTradingDays,
+    id,
+    updatedAt,
+    settings.ndogTradingDays,
+    settings.pfvgTradingDays,
+    settings.nwogWeeks,
+  );
 }
 
 function text(value: unknown): string {
@@ -180,7 +287,13 @@ function asKind(value: unknown): Kind | null {
  * Validate and normalize a record coming from localStorage, the sync queue,
  * or Google Sheets. Missing expiration fields are derived from the rule.
  */
-export function sanitizeRecord(raw: unknown, rthOrgTradingDays: number): Registration | null {
+export function sanitizeRecord(
+  raw: unknown,
+  rthOrgTradingDays: number = RTH_ORG_DEFAULT_TRADING_DAYS,
+  ndogTradingDays?: number,
+  pfvgTradingDays?: number,
+  nwogWeeks: [number, number, number] = NWOG_WEEKS_DEFAULT,
+): Registration | null {
   if (!raw || typeof raw !== 'object') return null;
   const candidate = raw as Record<string, unknown>;
 
@@ -197,14 +310,15 @@ export function sanitizeRecord(raw: unknown, rthOrgTradingDays: number): Registr
     const e5 = text(candidate.nwog_5_expiration);
     const e7 = text(candidate.nwog_7_expiration);
     const e8 = text(candidate.nwog_8_expiration);
+    const [w5, w7, w8] = nwogWeeks;
     return {
       id,
       kind,
       registered_date: registeredDate,
       display_name: displayName,
-      nwog_5_expiration: isValidISODate(e5) ? e5 : weeklyExpirationFromSunday(registeredDate, 5),
-      nwog_7_expiration: isValidISODate(e7) ? e7 : weeklyExpirationFromSunday(registeredDate, 7),
-      nwog_8_expiration: isValidISODate(e8) ? e8 : weeklyExpirationFromSunday(registeredDate, 8),
+      nwog_5_expiration: isValidISODate(e5) ? e5 : weeklyExpirationFromSunday(registeredDate, w5),
+      nwog_7_expiration: isValidISODate(e7) ? e7 : weeklyExpirationFromSunday(registeredDate, w7),
+      nwog_8_expiration: isValidISODate(e8) ? e8 : weeklyExpirationFromSunday(registeredDate, w8),
       updated_at: updatedAt,
     };
   }
@@ -217,9 +331,20 @@ export function sanitizeRecord(raw: unknown, rthOrgTradingDays: number): Registr
     display_name: displayName,
     ndog_expiration: isValidISODate(storedExpiration)
       ? storedExpiration
-      : singleExpirationFor(kind, registeredDate, rthOrgTradingDays),
+      : singleExpirationFor(kind, registeredDate, rthOrgTradingDays, ndogTradingDays, pfvgTradingDays),
     updated_at: updatedAt,
   };
+}
+
+/** Sanitize using full settings. */
+export function sanitizeRecordWithSettings(raw: unknown, settings: Settings): Registration | null {
+  return sanitizeRecord(
+    raw,
+    settings.rthOrgTradingDays,
+    settings.ndogTradingDays,
+    settings.pfvgTradingDays,
+    settings.nwogWeeks,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -339,8 +464,15 @@ function buildLeg(
   };
 }
 
-export function evaluateRegistration(record: Registration, today: ISODate): RegistrationView {
-  const rthDays = RTH_ORG_DEFAULT_TRADING_DAYS;
+export function evaluateRegistration(
+  record: Registration,
+  today: ISODate,
+  settings: Settings = DEFAULT_SETTINGS,
+): RegistrationView {
+  const rthDays = normalizeRthDays(settings.rthOrgTradingDays);
+  const ndogDays = settings.ndogTradingDays;
+  const pfvgDays = settings.pfvgTradingDays;
+  const [w5, w7, w8] = settings.nwogWeeks;
 
   let legs: ExpirationLeg[];
   if (record.kind === 'NWOG') {
@@ -348,29 +480,29 @@ export function evaluateRegistration(record: Registration, today: ISODate): Regi
     legs = [
       buildLeg(
         'nwog_5_expiration',
-        '5 WEEKS',
-        record.nwog_5_expiration ?? weeklyExpirationFromSunday(record.registered_date, 5),
+        `${w5} WEEKS`,
+        record.nwog_5_expiration ?? weeklyExpirationFromSunday(record.registered_date, w5),
         false,
         today,
       ),
       buildLeg(
         'nwog_7_expiration',
-        '7 WEEKS',
-        record.nwog_7_expiration ?? weeklyExpirationFromSunday(record.registered_date, 7),
+        `${w7} WEEKS`,
+        record.nwog_7_expiration ?? weeklyExpirationFromSunday(record.registered_date, w7),
         false,
         today,
       ),
       buildLeg(
         'nwog_8_expiration',
-        '8 WEEKS',
-        record.nwog_8_expiration ?? weeklyExpirationFromSunday(record.registered_date, 8),
+        `${w8} WEEKS`,
+        record.nwog_8_expiration ?? weeklyExpirationFromSunday(record.registered_date, w8),
         true,
         today,
       ),
     ];
   } else {
     const expiration =
-      record.ndog_expiration ?? singleExpirationFor(record.kind, record.registered_date, rthDays);
+      record.ndog_expiration ?? singleExpirationFor(record.kind, record.registered_date, rthDays, ndogDays, pfvgDays);
     legs = [buildLeg('ndog_expiration', 'EXPIRATION', expiration, true, today)];
   }
 
@@ -481,9 +613,28 @@ export function previewRegistration(
   registeredDate: ISODate,
   rthOrgTradingDays: number,
   today: ISODate,
+  ndogTradingDays?: number,
+  pfvgTradingDays?: number,
+  nwogWeeks: [number, number, number] = NWOG_WEEKS_DEFAULT,
 ): RegistrationPreview {
-  const preview = createRegistration(kind, registeredDate, rthOrgTradingDays, 'preview', '');
-  const view = evaluateRegistration(preview, today);
+  const preview = createRegistration(
+    kind,
+    registeredDate,
+    rthOrgTradingDays,
+    'preview',
+    '',
+    ndogTradingDays,
+    pfvgTradingDays,
+    nwogWeeks,
+  );
+  const settings: Settings = {
+    ...DEFAULT_SETTINGS,
+    rthOrgTradingDays,
+    ndogTradingDays: ndogTradingDays ?? NDOG_TRADING_DAYS_DEFAULT,
+    pfvgTradingDays: pfvgTradingDays ?? PFVG_TRADING_DAYS_DEFAULT,
+    nwogWeeks,
+  };
+  const view = evaluateRegistration(preview, today, settings);
   return {
     legs: view.legs.map((leg) => ({
       label: kind === 'NWOG' ? leg.label : 'EXPIRATION',
@@ -494,6 +645,24 @@ export function previewRegistration(
     overallStatus: view.status,
     isExpired: view.isExpired,
   };
+}
+
+/** Preview using full settings. */
+export function previewRegistrationWithSettings(
+  kind: Kind,
+  registeredDate: ISODate,
+  settings: Settings,
+  today: ISODate,
+): RegistrationPreview {
+  return previewRegistration(
+    kind,
+    registeredDate,
+    settings.rthOrgTradingDays,
+    today,
+    settings.ndogTradingDays,
+    settings.pfvgTradingDays,
+    settings.nwogWeeks,
+  );
 }
 
 // ---------------------------------------------------------------------------

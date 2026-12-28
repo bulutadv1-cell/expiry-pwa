@@ -76,7 +76,7 @@ describe('applySettings', () => {
     const state: AppState = { ...stateWith({ rthOrgTradingDays: 3 }), records: [rth] };
 
     const next = applySettings(state, { ...state.settings, rthOrgTradingDays: 99 });
-    expect(next.settings.rthOrgTradingDays).toBe(10);
+    expect(next.settings.rthOrgTradingDays).toBe(20);
     const same = applySettings(state, { ...state.settings, rthOrgTradingDays: 3 });
     expect(same.queue).toHaveLength(0);
   });

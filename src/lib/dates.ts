@@ -17,6 +17,7 @@ const WEEKDAYS_LONG = [
 ];
 
 export const DEFAULT_TIMEZONE = 'Asia/Tehran';
+export const NY_TIMEZONE = 'America/New_York';
 
 export function pad2(value: number): string {
   return value < 10 ? `0${value}` : String(value);
@@ -159,6 +160,72 @@ export function todayISOInTimeZone(timeZone: string, now: Date = new Date()): IS
   }
   if (zone !== DEFAULT_TIMEZONE) return todayISOInTimeZone(DEFAULT_TIMEZONE, now);
   return toISODate(now);
+}
+
+/** Parse "HH:MM" into { hours, minutes } or null when invalid. */
+export function parseHHMM(value: string): { hours: number; minutes: number } | null {
+  const match = /^(\d{1,2}):(\d{2})$/.test(value)
+    ? value.match(/^(\d{1,2}):(\d{2})$/)
+    : null;
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return { hours, minutes };
+}
+
+/**
+ * Today's YYYY-MM-DD in the America/New_York timezone. Evaluated only when
+ * called — never on a timer.
+ */
+export function todayISOInNY(now: Date = new Date()): ISODate {
+  return todayISOInTimeZone(NY_TIMEZONE, now);
+}
+
+/**
+ * Returns true when the given wall-clock time (HH:MM) in New York has been
+ * reached or passed on the given ISO date. Used for auto-register cutoffs.
+ */
+export function isAtOrAfterNYCutoff(isoDate: ISODate, hhmm: string, now: Date = new Date()): boolean {
+  const cutoff = parseHHMM(hhmm);
+  if (!cutoff) return false;
+
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: NY_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+
+  const pick = (type: Intl.DateTimeFormatPartTypes): number =>
+    Number(parts.find((part) => part.type === type)?.value ?? '0');
+
+  const nyYear = pick('year');
+  const nyMonth = pick('month');
+  const nyDay = pick('day');
+  const nyHour = pick('hour');
+  const nyMinute = pick('minute');
+
+  const [dYear, dMonth, dDay] = isoDate.split('-').map(Number);
+  if (nyYear !== dYear || nyMonth !== dMonth || nyDay !== dDay) return false;
+
+  return nyHour > cutoff.hours || (nyHour === cutoff.hours && nyMinute >= cutoff.minutes);
+}
+
+/**
+ * Every date from `start` (inclusive) to `end` (inclusive) as ISO strings.
+ */
+export function eachDayISO(start: ISODate, end: ISODate): ISODate[] {
+  const out: ISODate[] = [];
+  let current = start;
+  while (current <= end) {
+    out.push(current);
+    current = addDaysISO(current, 1);
+  }
+  return out;
 }
 
 export function formatDateTimeInTimeZone(value: string | null | undefined, timeZone: string): string {
