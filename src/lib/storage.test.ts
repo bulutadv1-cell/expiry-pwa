@@ -65,7 +65,7 @@ describe('applySettings', () => {
 
     const next = applySettings(state, { ...state.settings, rthOrgTradingDays: 5 });
     expect(next.settings.rthOrgTradingDays).toBe(5);
-    expect(next.records.find((row) => row.id === 'rth')?.ndog_expiration).toBe('2026-08-25');
+    expect(next.records.find((row) => row.id === 'rth')?.ndog_expiration).toBe('2026-08-24');
     expect(next.records.find((row) => row.id === 'ndog')?.ndog_expiration).toBe('2026-08-25');
     expect(next.queue).toHaveLength(1);
     expect(next.queue[0]).toMatchObject({ id: 'rth', type: 'upsert' });

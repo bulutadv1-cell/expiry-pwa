@@ -53,7 +53,7 @@ describe('trading day math', () => {
 
 describe('expiration rules', () => {
   it('NDOG expires 5 trading days after registration', () => {
-    expect(singleExpirationFor('NDOG', '2026-08-18')).toBe('2026-08-25');
+    expect(singleExpirationFor('NDOG', '2026-08-18')).toBe('2026-08-25'); // 5 trading days, registered date NOT included
     const record = createRegistration('NDOG', '2026-08-18', 3, 'id-1', '2026-08-18T10:00:00.000Z');
     expect(record.ndog_expiration).toBe('2026-08-25');
     expect(record.display_name).toBe('NDOG 18 AUG');
@@ -64,16 +64,22 @@ describe('expiration rules', () => {
     expect(view.calendarLeft).toBe(7);
   });
 
-  it('1ST P.FVG expires 2 trading days after registration', () => {
+  it('1ST P.FVG expires over 3 trading days counting the registration day as day 1', () => {
+    // PFVG_TRADING_DAYS_DEFAULT = 3 -> addTradingDaysAfter(regDate, 2)
+    // Aug 18 Tue + 2 trading days = Aug 20 Thu
     expect(singleExpirationFor('1ST P.FVG', '2026-08-18')).toBe('2026-08-20');
+    // Aug 20 Thu + 2 trading days = Aug 24 Mon
     expect(singleExpirationFor('1ST P.FVG', '2026-08-20')).toBe('2026-08-24');
   });
 
-  it('RTH/ORG defaults to 3 trading days and accepts a configurable count', () => {
-    expect(singleExpirationFor('RTH/ORG', '2026-08-18')).toBe('2026-08-21');
-    expect(singleExpirationFor('RTH/ORG', '2026-08-18', 5)).toBe('2026-08-25');
+  it('RTH/ORG defaults to 5 trading days (incl. reg day) and accepts a configurable count', () => {
+    // RTH_ORG_DEFAULT_TRADING_DAYS = 5 -> addTradingDaysAfter(regDate, 4)
+    // Aug 18 Tue + 4 trading days = Aug 24 Mon
+    expect(singleExpirationFor('RTH/ORG', '2026-08-18')).toBe('2026-08-24');
+    // explicit 5 -> same result
+    expect(singleExpirationFor('RTH/ORG', '2026-08-18', 5)).toBe('2026-08-24');
     const custom = createRegistration('RTH/ORG', '2026-08-18', 5, 'id-2', '');
-    expect(custom.ndog_expiration).toBe('2026-08-25');
+    expect(custom.ndog_expiration).toBe('2026-08-24');
   });
 
   it('NWOG requires a Sunday and stores 5/7/8-week expirations', () => {

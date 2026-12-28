@@ -3,6 +3,7 @@ import {
   addTradingDaysAfter,
   calendarDaysBetween,
   isSunday,
+  isTradingDay,
   isValidISODate,
   isValidNdogRegistrationDate,
   nextTradingDayAfter,
@@ -20,9 +21,9 @@ export type Kind = (typeof KINDS)[number];
  * Default rule constants (matching F:\expiration-bot-main\bot.py).
  * All are overridable from Settings and clamped to sane ranges.
  */
-export const RTH_ORG_DEFAULT_TRADING_DAYS = 3;
+export const RTH_ORG_DEFAULT_TRADING_DAYS = 5;
 export const NDOG_TRADING_DAYS_DEFAULT = 5;
-export const PFVG_TRADING_DAYS_DEFAULT = 2;
+export const PFVG_TRADING_DAYS_DEFAULT = 3;
 export const NWOG_WEEKS_DEFAULT: [number, number, number] = [5, 7, 8];
 export const MIN_RTH_ORG_TRADING_DAYS = 1;
 export const MAX_TRADING_DAYS = 20;
@@ -101,12 +102,12 @@ export const KIND_RULES: Record<Kind, { short: string; rule: string }> = {
     rule: 'Sundays only. Week 1 starts on the following Monday; expirations are the Fridays of weeks 5, 7 and 8.',
   },
   '1ST P.FVG': {
-    short: '2 trading days after',
-    rule: 'Expires 2 trading days after registration (weekends skipped).',
+    short: `${PFVG_TRADING_DAYS_DEFAULT} trading days (incl. reg day)`,
+    rule: `Expires ${PFVG_TRADING_DAYS_DEFAULT} trading days after registration, counting the registration day as day 1 (weekends and holidays skipped).`,
   },
   'RTH/ORG': {
-    short: 'Key day + trading days',
-    rule: 'The registration date is the key day; expiration is a fixed number of trading days later.',
+    short: `${RTH_ORG_DEFAULT_TRADING_DAYS} trading days (incl. reg day)`,
+    rule: `The registration date counts as day 1; expiration is on the ${RTH_ORG_DEFAULT_TRADING_DAYS}th trading day (configurable in Settings).`,
   },
 };
 
@@ -119,10 +120,12 @@ export function kindRuleText(kind: Kind, settings: Settings): string {
     return `Sundays only. Week 1 starts on the following Monday; expirations are the Fridays of weeks ${w5}, ${w7} and ${w8}.`;
   }
   if (kind === '1ST P.FVG') {
-    return `Expires ${settings.pfvgTradingDays} trading days after registration (weekends skipped).`;
+    const d = settings.pfvgTradingDays;
+    return `Expires over ${d} trading days, counting the registration day as day 1 (weekends and holidays skipped).`;
   }
   // RTH/ORG
-  return `The registration date is the key day; expiration is ${normalizeRthDays(settings.rthOrgTradingDays)} trading days later (configurable in Settings).`;
+  const d = normalizeRthDays(settings.rthOrgTradingDays);
+  return `The registration date counts as day 1; expiration falls on the ${d}th trading day (configurable in Settings).`;
 }
 
 export function kindShortRule(kind: Kind, settings: Settings): string {
@@ -131,8 +134,8 @@ export function kindShortRule(kind: Kind, settings: Settings): string {
     const [w5, w7, w8] = settings.nwogWeeks;
     return `${w5} · ${w7} · ${w8} weeks`;
   }
-  if (kind === '1ST P.FVG') return `${settings.pfvgTradingDays} trading days after`;
-  return `Key day + ${normalizeRthDays(settings.rthOrgTradingDays)} trading days`;
+  if (kind === '1ST P.FVG') return `${settings.pfvgTradingDays} trading days (incl. reg day)`;
+  return `${normalizeRthDays(settings.rthOrgTradingDays)} trading days (incl. reg day)`;
 }
 
 export function normalizeRthDays(value: number): number {
@@ -178,6 +181,13 @@ export function validateRegistrationInput(kind: Kind, registeredDate: string): s
     if (weekday === 5 || weekday === 6) return 'NDOG accepts only Monday–Thursday (not weekends).';
     if (!isValidNdogRegistrationDate(registeredDate)) return 'NDOG accepts only Monday–Thursday (not weekends).';
   }
+  if (kind === '1ST P.FVG' || kind === 'RTH/ORG') {
+    if (!isTradingDay(registeredDate)) {
+      const weekday = weekdayOf(registeredDate);
+      if (weekday === 0 || weekday === 6) return 'Registration allowed only on weekdays (Monday–Friday).';
+      return 'Registration not allowed on market holidays.';
+    }
+  }
   return null;
 }
 
@@ -197,9 +207,11 @@ export function singleExpirationFor(
     return addTradingDaysAfter(registeredDate, ndogTradingDays ?? NDOG_TRADING_DAYS_DEFAULT);
   }
   if (kind === '1ST P.FVG') {
-    return addTradingDaysAfter(registeredDate, pfvgTradingDays ?? PFVG_TRADING_DAYS_DEFAULT);
+    const days = pfvgTradingDays ?? PFVG_TRADING_DAYS_DEFAULT;
+    return addTradingDaysAfter(registeredDate, Math.max(0, days - 1));
   }
-  return addTradingDaysAfter(registeredDate, normalizeRthDays(rthOrgTradingDays));
+  const days = normalizeRthDays(rthOrgTradingDays);
+  return addTradingDaysAfter(registeredDate, Math.max(0, days - 1));
 }
 
 /** Expiration for single-expiration kinds using full settings. */
