@@ -19,7 +19,7 @@ import {
 import type { ISODate } from './lib/dates';
 import {
   countByStatus,
-  createRegistration,
+  createRegistrationWithSettings,
   evaluateRegistration,
   logicalKey,
   sortViews,
@@ -312,8 +312,8 @@ export default function App() {
   // -------------------------------------------------------------------------
 
   const views = useMemo(
-    () => state.records.map((record) => evaluateRegistration(record, today)),
-    [state.records, today],
+    () => state.records.map((record) => evaluateRegistration(record, today, state.settings)),
+    [state.records, today, state.settings],
   );
   const counts = useMemo(() => countByStatus(views), [views]);
 
@@ -383,8 +383,8 @@ export default function App() {
       return `${kind} for ${shortDateWithYear(registeredDate)} is already registered.`;
     }
 
-    const record = createRegistration(kind, registeredDate, current.settings.rthOrgTradingDays);
-    if (current.settings.autoDeleteExpired && evaluateRegistration(record, t).isExpired) {
+    const record = createRegistrationWithSettings(kind, registeredDate, current.settings);
+    if (current.settings.autoDeleteExpired && evaluateRegistration(record, t, current.settings).isExpired) {
       return 'This registration is already expired and auto-delete expired is on.';
     }
 

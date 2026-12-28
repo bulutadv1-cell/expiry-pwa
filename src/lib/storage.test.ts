@@ -158,4 +158,29 @@ describe('mergeRemoteIntoState', () => {
     expect(merged.records.map((row) => row.id)).toEqual(['nw']);
     expect(merged.queue).toHaveLength(0);
   });
+
+  it('purgeExpiredLocally then mergeRemoteIntoState keeps delete queue for shared expired id', () => {
+    const today = '2026-08-26';
+    // NDOG registered 2026-08-18 expires 2026-08-25 (5 trading days after).
+    const expiredRecord = createRegistration('NDOG', '2026-08-18', 3, 'shared-id', '2026-08-18T00:00:00.000Z');
+
+    // 1) Local purge: expired record is removed and a delete is queued.
+    const baseState = stateWith({ autoDeleteExpired: true });
+    const state: AppState = { ...baseState, records: [expiredRecord] };
+    const purged = purgeExpiredLocally(state, today);
+    expect(purged.removed.map((row) => row.id)).toEqual(['shared-id']);
+    expect(purged.state.records).toHaveLength(0);
+    expect(purged.state.queue).toEqual([{ id: 'shared-id', type: 'delete', rev: 1 }]);
+
+    // 2) Merge remote: same id arrives from sheet as an expired row.
+    const remoteSameId = {
+      ...createRegistration('NDOG', '2026-08-18', 3, 'shared-id', '2026-08-19T00:00:00.000Z'),
+      display_name: 'NDOG FROM SHEET',
+    };
+    const merged = mergeRemoteIntoState(purged.state, [remoteSameId], today);
+
+    // Local delete must survive the merge: record stays out, delete stays in queue.
+    expect(merged.records).toHaveLength(0);
+    expect(merged.queue).toEqual([{ id: 'shared-id', type: 'delete', rev: 1 }]);
+  });
 });
