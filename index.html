@@ -19,10 +19,24 @@
     <style>
       html,
       body {
-        background: #101113;
-        color: #eef0f2;
+        background: var(--bg, #101113);
+        color: var(--text, #eef0f2);
       }
     </style>
+    <script>
+      (function () {
+        var STORAGE_KEY = 'expiry-pwa:theme';
+        var DEFAULT_THEME = 'dark';
+        var stored = '';
+        try {
+          stored = localStorage.getItem(STORAGE_KEY) || '';
+        } catch (e) {
+          // localStorage unavailable; fall back to default below.
+        }
+        var theme = stored === 'light' ? 'light' : DEFAULT_THEME;
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

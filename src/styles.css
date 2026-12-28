@@ -4,6 +4,43 @@
 /* ------------------------------------------------------------------------- */
 
 :root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-deep: #f2f4f7;
+  --panel: #ffffff;
+  --panel-2: #eef0f2;
+  --panel-3: #dee2e6;
+  --line: #adb5bd;
+  --line-soft: #ced4da;
+  --line-strong: #868e96;
+  --text: #212529;
+  --text-2: #495057;
+  --muted: #6c757d;
+  --dim: #868e96;
+  --orange: #ee6a3c;
+  --radius-lg: 16px;
+  --radius-md: 12px;
+  --radius-sm: 9px;
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "Cascadia Mono", Menlo,
+    Consolas, "Liberation Mono", monospace;
+  --shadow-panel: inset 0 1px 0 rgba(0, 0, 0, 0.06), 0 18px 44px rgba(0, 0, 0, 0.08);
+  --shadow-float: 0 24px 70px rgba(0, 0, 0, 0.12);
+  --input-bg: #f8f9fa;
+  --input-border: #adb5bd;
+  --input-focus-border: #495057;
+  --input-focus-bg: #ffffff;
+  --input-placeholder: #868e96;
+  --select-option-bg: #ffffff;
+  --modal-bg: #ffffff;
+  --modal-border: #adb5bd;
+  --modal-head-bg: #f8f9fa;
+  --selection-bg: #495057;
+  --focus-visible-outline: #495057;
+}
+
+:root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #101113;
   --bg-deep: #0d0e10;
@@ -27,6 +64,17 @@
     Consolas, "Liberation Mono", monospace;
   --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 18px 44px rgba(0, 0, 0, 0.2);
   --shadow-float: 0 24px 70px rgba(0, 0, 0, 0.55);
+  --input-bg: #1a1d21;
+  --input-border: #393f46;
+  --input-focus-border: #7d858f;
+  --input-focus-bg: #16181b;
+  --input-placeholder: #8e949d;
+  --select-option-bg: #16181b;
+  --modal-bg: #17191c;
+  --modal-border: #32373d;
+  --modal-head-bg: #191c20;
+  --selection-bg: #40464e;
+  --focus-visible-outline: #c9ced4;
 }
 
 *,
@@ -77,12 +125,12 @@ p {
 }
 
 ::selection {
-  background: #40464e;
+  background: var(--selection-bg);
   color: #ffffff;
 }
 
 :focus-visible {
-  outline: 2px solid #c9ced4;
+  outline: 2px solid var(--focus-visible-outline);
   outline-offset: 2px;
 }
 
@@ -104,7 +152,7 @@ p {
   position: relative;
   z-index: 30;
   border-bottom: 1px solid var(--line-soft);
-  background: #101113;
+  background: var(--bg);
 }
 
 .topbar__inner {
@@ -439,11 +487,10 @@ p {
   padding: 9px 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: #101214;
+  background: var(--input-bg);
   color: var(--text);
   font-size: 13.5px;
   line-height: 1.25;
-  color-scheme: dark;
   transition:
     border-color 0.15s ease,
     background-color 0.15s ease,
@@ -451,13 +498,13 @@ p {
 }
 
 .input:hover {
-  border-color: #363b42;
+  border-color: var(--input-border);
 }
 
 .input:focus {
   outline: none;
-  border-color: #7f8791;
-  background: #0e1012;
+  border-color: var(--input-focus-border);
+  background: var(--input-focus-bg);
   box-shadow: 0 0 0 3px rgba(190, 198, 206, 0.1);
 }
 
@@ -466,7 +513,7 @@ p {
 }
 
 .input::placeholder {
-  color: #5f666f;
+  color: var(--input-placeholder);
 }
 
 .input--date {
@@ -497,7 +544,7 @@ select.input {
 }
 
 select.input option {
-  background: #17191c;
+  background: var(--select-option-bg);
   color: var(--text);
 }
 
@@ -1666,8 +1713,8 @@ select.input option {
   width: min(100%, 680px);
   margin: auto;
   border-radius: 18px;
-  border: 1px solid #32373d;
-  background: #17191c;
+  border: 1px solid var(--modal-border);
+  background: var(--modal-bg);
   box-shadow: var(--shadow-float);
   overflow: hidden;
 }
@@ -1679,7 +1726,7 @@ select.input option {
   gap: 12px;
   padding: 18px 18px 14px;
   border-bottom: 1px solid var(--line-soft);
-  background: #191c20;
+  background: var(--modal-head-bg);
 }
 
 .modal__title {

@@ -3,16 +3,11 @@ import { AddRegistration } from './components/AddRegistration';
 import {
   CloseIcon,
   DownloadIcon,
-  HomeIcon,
   LogoMark,
-  MenuIcon,
   MoonIcon,
-  PinIcon,
   SettingsIcon,
   SunIcon,
   SyncIcon,
-  TrashIcon,
-  XIcon,
 } from './components/Icons';
 import { RadarChart } from './components/RadarChart';
 import { RegistrationCard } from './components/RegistrationCard';
@@ -25,7 +20,6 @@ import {
 } from './lib/dates';
 import type { ISODate } from './lib/dates';
 import {
-  KINDS,
   countByStatus,
   createRegistration,
   evaluateRegistration,
@@ -107,7 +101,6 @@ export default function App() {
   const todayRef = useRef(today);
 
   const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
-  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine,
@@ -465,8 +458,6 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  const toggleSidebar = useCallback(() => setSidebarOpen((prev) => !prev), []);
-
   const handleManualSync = useCallback(() => {
     if (!stateRef.current.settings.sheetUrl.trim()) {
       setSettingsOpen(true);
@@ -515,15 +506,6 @@ export default function App() {
           </a>
 
           <div className="topbar__actions">
-            <button
-              type="button"
-              className="btn btn--ghost"
-              aria-label="Toggle sidebar"
-              onClick={toggleSidebar}
-              title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-            >
-              <MenuIcon width={15} height={15} />
-            </button>
             <span className={`sync-badge sync-badge--${badge.tone}`} title={badge.detail} aria-live="polite">
               <span className="sync-badge__dot" aria-hidden="true" />
               <span className="sync-badge__label">{badge.label}</span>
@@ -558,113 +540,6 @@ export default function App() {
           </div>
         </div>
       </header>
-
-      <nav
-        className={`sidebar ${sidebarOpen ? 'is-open' : ''}`}
-        aria-label="Main navigation"
-      >
-        <div className="sidebar__head">
-          <button
-            type="button"
-            className="sidebar__close"
-            aria-label="Close sidebar"
-            onClick={() => setSidebarOpen(false)}
-            hidden={!sidebarOpen}
-          >
-            <XIcon width={16} height={16} />
-          </button>
-          <div className="sidebar__brand">
-            <span className="sidebar__brand__name">EXPIRY</span>
-            <span className="sidebar__brand__sub">Desk</span>
-          </div>
-          <button
-            type="button"
-            className="btn btn--ghost btn--sm sidebar__keep"
-            onClick={() => setSidebarOpen(true)}
-            title="Keep sidebar open"
-          >
-            <PinIcon width={14} height={14} /> Keep open
-          </button>
-        </div>
-
-        <div className="sidebar__nav">
-          <button
-            type="button"
-            className={`nav-item${filterTab === 'open' ? ' is-active' : ''}`}
-            onClick={() => setFilterTab('open')}
-            title="Open registrations"
-          >
-            <HomeIcon width={16} height={16} />
-            <span className="nav-item__label">Open</span>
-            <span className="nav-item__count">{counts.open}</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item${filterTab === 'expired' ? ' is-active' : ''}`}
-            onClick={() => setFilterTab('expired')}
-            title="Expired registrations"
-          >
-            <TrashIcon width={16} height={16} />
-            <span className="nav-item__label">Expired</span>
-            <span className="nav-item__count">{counts.expired}</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item${filterTab === 'all' ? ' is-active' : ''}`}
-            onClick={() => setKindFilter('ALL')}
-            title="All registrations"
-          >
-            <DownloadIcon width={16} height={16} />
-            <span className="nav-item__label">All</span>
-            <span className="nav-item__count">{counts.total}</span>
-          </button>
-        </div>
-
-        <div className="sidebar__divider" />
-
-        <div className="sidebar__kinds" role="group" aria-label="Filter by type">
-          <button
-            type="button"
-            className={`kind-item${kindFilter === 'ALL' ? ' is-active' : ''}`}
-            aria-pressed={kindFilter === 'ALL'}
-            onClick={() => setKindFilter('ALL')}
-          >
-            <span className="kind-item__dot" aria-hidden="true" />
-            <span className="kind-item__label">ALL</span>
-          </button>
-          {KINDS.map((kind) => (
-            <button
-              key={kind}
-              type="button"
-              className={`kind-item${kindFilter === kind ? ' is-active' : ''}`}
-              aria-pressed={kindFilter === kind}
-              onClick={() => setKindFilter(kind)}
-            >
-              <span className="kind-item__dot" aria-hidden="true" />
-              <span className="kind-item__label">{kind}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="sidebar__foot">
-          <button
-            type="button"
-            className="btn btn--ghost btn--full"
-            onClick={toggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          >
-            {theme === 'dark' ? <SunIcon width={14} height={14} /> : <MoonIcon width={14} height={14} />}
-            <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn--ghost btn--full"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <SettingsIcon width={14} height={14} /> Settings
-          </button>
-        </div>
-      </nav>
 
       <main className="page">
         <section className="hero" aria-label="Overview">
