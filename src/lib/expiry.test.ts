@@ -18,6 +18,7 @@ import {
   logicalKey,
   previewRegistration,
   singleExpirationFor,
+  sortViews,
   statusForExpiration,
   tradingDaysRemaining,
   validateRegistrationInput,
@@ -211,6 +212,49 @@ describe('preview and radar', () => {
     expect(radar.buckets[6].count).toBe(1); // NWOG 8 weeks (9 Oct)
     expect(radar.buckets.reduce((sum, bucket) => sum + bucket.count, 0)).toBe(4);
     expect(radar.maxCount).toBe(1);
+  });
+});
+
+describe('sortViews', () => {
+  it('groups registrations by model order with open records first', () => {
+    const today = '2026-08-20';
+    const rows: Registration[] = [
+      // open
+      createRegistration('1ST P.FVG', '2026-08-18', 3, 'open-pfvg', ''), // expires Aug 20
+      createRegistration('RTH/ORG', '2026-08-18', 3, 'open-rth', ''), // expires Aug 21
+      createRegistration('NWOG', '2026-08-16', 3, 'open-nwog', ''), // 5 weeks -> Sep 18
+      createRegistration('NDOG', '2026-08-18', 3, 'open-ndog', ''), // expires Aug 25
+      // expired
+      createRegistration('1ST P.FVG', '2026-08-10', 3, 'exp-pfvg', ''), // expired Aug 12
+      createRegistration('NWOG', '2026-06-07', 3, 'exp-nwog', ''), // all legs expired
+      createRegistration('RTH/ORG', '2026-08-10', 3, 'exp-rth', ''), // expired Aug 13
+      createRegistration('NDOG', '2026-08-06', 3, 'exp-ndog-old', ''), // expired Aug 13
+      createRegistration('NDOG', '2026-08-03', 3, 'exp-ndog-new', ''), // expired Aug 10
+    ];
+    const views = rows.map((row) => evaluateRegistration(row, today));
+    const sorted = sortViews(views);
+
+    expect(sorted.map((view) => view.record.id)).toEqual([
+      'open-ndog',
+      'open-nwog',
+      'open-rth',
+      'open-pfvg',
+      'exp-ndog-old',
+      'exp-ndog-new',
+      'exp-nwog',
+      'exp-rth',
+      'exp-pfvg',
+    ]);
+  });
+
+  it('sorts open records of the same model by expiration then newest registration first', () => {
+    const today = '2026-08-20';
+    const rows: Registration[] = [
+      createRegistration('NDOG', '2026-08-18', 3, 'later', ''), // expires Aug 25
+      createRegistration('NDOG', '2026-08-17', 3, 'sooner', ''), // expires Aug 24
+    ];
+    const sorted = sortViews(rows.map((row) => evaluateRegistration(row, today)));
+    expect(sorted.map((view) => view.record.id)).toEqual(['sooner', 'later']);
   });
 });
 

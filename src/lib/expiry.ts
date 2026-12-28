@@ -578,10 +578,26 @@ export function countByStatus(views: RegistrationView[]): StatusCounts {
   return counts;
 }
 
-/** Open registrations first by next expiration; expired ones at the end, newest first. */
+/** Model order used across the REGISTRATIONS list. */
+const KIND_ORDER: Kind[] = ['NDOG', 'NWOG', 'RTH/ORG', '1ST P.FVG'];
+
+function kindRank(kind: Kind): number {
+  const index = KIND_ORDER.indexOf(kind);
+  return index === -1 ? KIND_ORDER.length : index;
+}
+
+/**
+ * Open registrations first, then expired ones at the end.
+ * Inside each block records are grouped by model (NDOG, NWOG, RTH/ORG, 1ST P.FVG).
+ * Open records sort by primary expiration (soonest first), then newest registration first.
+ * Expired records sort by model, then by the last expiration date (newest first).
+ */
 export function sortViews(views: RegistrationView[]): RegistrationView[] {
   return [...views].sort((a, b) => {
     if (a.isExpired !== b.isExpired) return a.isExpired ? 1 : -1;
+    const aRank = kindRank(a.record.kind);
+    const bRank = kindRank(b.record.kind);
+    if (aRank !== bRank) return aRank - bRank;
     if (!a.isExpired) {
       const aDate = a.primaryLeg.date;
       const bDate = b.primaryLeg.date;
