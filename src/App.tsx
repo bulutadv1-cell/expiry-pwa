@@ -49,14 +49,14 @@ function pl(count: number, noun: string): string {
 }
 
 /** Load persisted state and apply auto-delete expired once, on open, if enabled. */
-function loadInitialState(): AppState {
+function loadInitialState(): { state: AppState; initialPurgeCount: number } {
   const loaded = loadState();
-  if (!loaded.settings.autoDeleteExpired) return loaded;
+  if (!loaded.settings.autoDeleteExpired) return { state: loaded, initialPurgeCount: 0 };
   const t = todayISOInTimeZone(loaded.settings.timezone);
   const purged = purgeExpiredLocally(loaded, t);
-  if (purged.removed.length === 0) return loaded;
+  if (purged.removed.length === 0) return { state: loaded, initialPurgeCount: 0 };
   saveState(purged.state);
-  return purged.state;
+  return { state: purged.state, initialPurgeCount: purged.removed.length };
 }
 
 interface StatTileProps {
@@ -81,8 +81,10 @@ function StatTile({ label, value, hint, alert = false, muted = false }: StatTile
 }
 
 export default function App() {
-  const [state, setState] = useState<AppState>(() => loadInitialState());
+  const initialLoad = useMemo(() => loadInitialState(), []);
+  const [state, setState] = useState<AppState>(initialLoad.state);
   const stateRef = useRef(state);
+  const initialPurgeDoneRef = useRef(initialLoad.initialPurgeCount > 0);
 
   const [today, setToday] = useState<ISODate>(() => todayISOInTimeZone(state.settings.timezone));
   const todayRef = useRef(today);
@@ -248,19 +250,28 @@ export default function App() {
     }
 
     // 3. Auto-delete expired locally.
-    const removed = applyAutoDeleteLocal();
-    if (removed > 0 && !announce) {
-      setNotice({
-        tone: 'success',
-        text: `Removed ${removed} expired ${pl(removed, 'registration')}.`,
-      });
+    // On the very first mount, loadInitialState() already purged — just show the
+    // toast for that initial count and skip a redundant second purge.
+    if (initialPurgeDoneRef.current) {
+      initialPurgeDoneRef.current = false;
+      const count = initialLoad.initialPurgeCount;
+      if (count > 0 && !announce) {
+        setNotice({
+          tone: 'success',
+          text: `Removed ${count} expired ${pl(count, 'registration')}.`,
+        });
+      }
+    } else {
+      // Subsequent triggers (visibility, online): silently purge any newly
+      // expired records without showing a toast every time.
+      applyAutoDeleteLocal();
     }
 
     // 4. Sync with sheet if configured and online.
     if (stateRef.current.settings.sheetUrl.trim() && navigator.onLine) {
       void performSyncRef.current(true, announce);
     }
-  }, [refreshToday, applyAutoDeleteLocal, updateState]);
+  }, [refreshToday, applyAutoDeleteLocal, updateState, initialLoad.initialPurgeCount]);
 
   // On open.
   useEffect(() => {

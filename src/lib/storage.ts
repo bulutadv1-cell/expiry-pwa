@@ -189,7 +189,8 @@ export function purgeExpiredLocally(
   const expired: Registration[] = [];
   const kept: Registration[] = [];
   for (const record of state.records) {
-    if (evaluateRegistration(record, today).isExpired) expired.push(record);
+    // Use the user's actual settings so expiration rules match what they configured.
+    if (evaluateRegistration(record, today, state.settings).isExpired) expired.push(record);
     else kept.push(record);
   }
   if (expired.length === 0) return { state, removed: [] };
