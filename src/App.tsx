@@ -3,6 +3,7 @@ import { AddRegistration } from './components/AddRegistration';
 import {
   CloseIcon,
   DownloadIcon,
+  HomeIcon,
   LogoMark,
   SettingsIcon,
   SyncIcon,
@@ -98,6 +99,7 @@ export default function App() {
 
   const [filterTab, setFilterTab] = useState<'open' | 'expired' | 'all'>('open');
   const [kindFilter, setKindFilter] = useState<'ALL' | Kind>('ALL');
+  const [bottomNavIndex, setBottomNavIndex] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(
     null,
@@ -484,7 +486,7 @@ export default function App() {
             </span>
             <button
               type="button"
-              className="btn btn--ghost"
+              className={`btn btn--ghost hide-on-mobile`}
               onClick={handleManualSync}
               disabled={syncing}
               title={sheetUrl ? 'Push queued changes and pull the sheet' : 'Connect a Google Sheet in Settings'}
@@ -492,11 +494,11 @@ export default function App() {
               <SyncIcon width={15} height={15} /> {syncing ? 'Syncing…' : 'Sync now'}
             </button>
             {installPrompt && (
-              <button type="button" className="btn btn--ghost" onClick={() => void handleInstall()}>
+              <button type="button" className={`btn btn--ghost hide-on-mobile`} onClick={() => void handleInstall()}>
                 <DownloadIcon width={15} height={15} /> Install
               </button>
             )}
-            <button type="button" className="btn btn--ghost" onClick={() => setSettingsOpen(true)}>
+            <button type="button" className={`btn btn--ghost hide-on-mobile`} onClick={() => setSettingsOpen(true)}>
               <SettingsIcon width={15} height={15} /> Settings
             </button>
           </div>
@@ -590,6 +592,47 @@ export default function App() {
           polling, no background timers.
         </footer>
       </main>
+
+      <nav className="bottom-nav show-on-mobile block" aria-label="Bottom navigation">
+        <button
+          type="button"
+          className={`bottom-nav__item${bottomNavIndex === 0 ? ' bottom-nav__item--active' : ''}`}
+          onClick={() => {
+            setBottomNavIndex(0);
+            setFilterTab('open');
+            setKindFilter('ALL');
+          }}
+          aria-label="Open"
+        >
+          <HomeIcon width={20} height={20} />
+          <span>Open</span>
+        </button>
+        <button
+          type="button"
+          className={`bottom-nav__item${bottomNavIndex === 1 ? ' bottom-nav__item--active' : ''}`}
+          onClick={() => {
+            setBottomNavIndex(1);
+            setFilterTab('all');
+            setKindFilter('ALL');
+          }}
+          aria-label="All"
+        >
+          <DownloadIcon width={20} height={20} />
+          <span>All</span>
+        </button>
+        <button
+          type="button"
+          className={`bottom-nav__item${bottomNavIndex === 2 ? ' bottom-nav__item--active' : ''}`}
+          onClick={() => {
+            setBottomNavIndex(2);
+            setSettingsOpen(true);
+          }}
+          aria-label="Settings"
+        >
+          <SettingsIcon width={20} height={20} />
+          <span>Settings</span>
+        </button>
+      </nav>
 
       {settingsOpen && (
         <SettingsModal
