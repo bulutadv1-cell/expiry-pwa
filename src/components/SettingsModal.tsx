@@ -216,7 +216,7 @@ export function SettingsModal({
                   onChange={(event) => setRthDays(event.target.value)}
                 />
                 <p className="field__hint">
-                  Default 3. Changing this recalculates existing RTH/ORG expirations.
+                  Default 5. Changing this recalculates existing RTH/ORG expirations.
                 </p>
               </div>
             </div>
@@ -262,7 +262,7 @@ export function SettingsModal({
                   onChange={(event) => setPfvgDays(event.target.value)}
                 />
                 <p className="field__hint">
-                  Default 2. Used for 1ST P.FVG expiration and auto-register backfill.
+                  Default 3. Used for 1ST P.FVG expiration and auto-register backfill.
                 </p>
               </div>
               <div className="field">

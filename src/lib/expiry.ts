@@ -143,10 +143,18 @@ export function normalizeRthDays(value: number): number {
   return Math.min(MAX_TRADING_DAYS, Math.max(MIN_RTH_ORG_TRADING_DAYS, Math.trunc(value)));
 }
 
-export function normalizeNdpfDays(value: number): number {
+export function normalizeNdogDays(value: number): number {
   if (!Number.isFinite(value)) return NDOG_TRADING_DAYS_DEFAULT;
   return Math.min(MAX_TRADING_DAYS, Math.max(MIN_RTH_ORG_TRADING_DAYS, Math.trunc(value)));
 }
+
+export function normalizePfvgDays(value: number): number {
+  if (!Number.isFinite(value)) return PFVG_TRADING_DAYS_DEFAULT;
+  return Math.min(MAX_TRADING_DAYS, Math.max(MIN_RTH_ORG_TRADING_DAYS, Math.trunc(value)));
+}
+
+/** @deprecated Use normalizeNdogDays or normalizePfvgDays instead. */
+export const normalizeNdpfDays = normalizeNdogDays;
 
 export function normalizeNwogWeeks(value: unknown): [number, number, number] {
   const defaultWeeks = [...NWOG_WEEKS_DEFAULT];
@@ -387,7 +395,7 @@ export function tradingDaysRemaining(expiration: ISODate, today: ISODate): numbe
   let count = 0;
   while (current < expiration) {
     current = addDaysISO(current, 1);
-    if (weekdayOf(current) >= 1 && weekdayOf(current) <= 5) count += 1;
+    if (isTradingDay(current)) count += 1;
   }
   return count;
 }

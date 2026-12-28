@@ -6,7 +6,8 @@ import {
   logicalKey,
   normalizeAutoRegisterLookback,
   normalizeCutoff,
-  normalizeNdpfDays,
+  normalizeNdogDays,
+  normalizePfvgDays,
   normalizeNwogWeeks,
   normalizeRthDays,
   sanitizeRecord,
@@ -71,10 +72,10 @@ export function loadState(): AppState {
       rthOrgTradingDays: normalizeRthDays(
         Number(settingsRaw.rthOrgTradingDays ?? DEFAULT_SETTINGS.rthOrgTradingDays),
       ),
-      ndogTradingDays: normalizeNdpfDays(
+      ndogTradingDays: normalizeNdogDays(
         Number(settingsRaw.ndogTradingDays ?? DEFAULT_SETTINGS.ndogTradingDays),
       ),
-      pfvgTradingDays: normalizeNdpfDays(
+      pfvgTradingDays: normalizePfvgDays(
         Number(settingsRaw.pfvgTradingDays ?? DEFAULT_SETTINGS.pfvgTradingDays),
       ),
       nwogWeeks: normalizeNwogWeeks(settingsRaw.nwogWeeks),
@@ -211,8 +212,8 @@ export function applySettings(state: AppState, nextSettings: Settings): AppState
     ...nextSettings,
     timezone: isValidTimeZone(nextSettings.timezone) ? nextSettings.timezone : DEFAULT_TIMEZONE,
     rthOrgTradingDays: normalizeRthDays(nextSettings.rthOrgTradingDays),
-    ndogTradingDays: normalizeNdpfDays(nextSettings.ndogTradingDays),
-    pfvgTradingDays: normalizeNdpfDays(nextSettings.pfvgTradingDays),
+    ndogTradingDays: normalizeNdogDays(nextSettings.ndogTradingDays),
+    pfvgTradingDays: normalizePfvgDays(nextSettings.pfvgTradingDays),
     nwogWeeks: normalizeNwogWeeks(nextSettings.nwogWeeks),
     autoRegisterLookbackDays: normalizeAutoRegisterLookback(
       nextSettings.autoRegisterLookbackDays,

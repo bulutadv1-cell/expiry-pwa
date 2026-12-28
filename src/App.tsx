@@ -655,6 +655,9 @@ export default function App() {
                     key={view.record.id}
                     view={view}
                     rthOrgTradingDays={state.settings.rthOrgTradingDays}
+                    ndogTradingDays={state.settings.ndogTradingDays}
+                    pfvgTradingDays={state.settings.pfvgTradingDays}
+                    nwogWeeks={state.settings.nwogWeeks}
                     onDelete={handleDelete}
                   />
                 ))}

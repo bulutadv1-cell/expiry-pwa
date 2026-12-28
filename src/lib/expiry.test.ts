@@ -172,9 +172,9 @@ describe('status and countdown', () => {
     expect(ndogView.progress).toBeCloseTo(0.4, 5);
 
     const nwog = createRegistration('NWOG', '2026-08-16', 3, 'p2', '');
-    const firstLeg = evaluateRegistration(nwog, '2026-09-17'); // 1 of 25 trading days left
+    const firstLeg = evaluateRegistration(nwog, '2026-09-17'); // 1 of 24 trading days left (Labor Day Sep 7 excluded)
     expect(firstLeg.primaryLeg.label).toBe('5 WEEKS');
-    expect(firstLeg.progress).toBeCloseTo(24 / 25, 5);
+    expect(firstLeg.progress).toBeCloseTo(23 / 24, 5);
 
     const secondLeg = evaluateRegistration(nwog, '2026-09-21'); // 9 of 10 trading days left
     expect(secondLeg.primaryLeg.label).toBe('7 WEEKS');
@@ -201,6 +201,29 @@ describe('status and countdown', () => {
     expect(counts.expirationDay).toBe(0);
     expect(counts.expired).toBe(1);
     expect(counts.open).toBe(2);
+  });
+
+  it('tradingDaysRemaining skips market holidays (e.g. Christmas 2026-12-25)', () => {
+    // 1ST P.FVG registered Wed Dec 23, expires Mon Dec 28 (3 trading days incl. reg day)
+    // Trading days in (Dec 23, Dec 28]: Dec 24 Thu, Dec 25 Fri=HOLIDAY(skip), Dec 28 Mon = 2
+    expect(tradingDaysRemaining('2026-12-28', '2026-12-23')).toBe(2);
+    // From Dec 24: only Dec 28 is a trading day before expiration = 1
+    expect(tradingDaysRemaining('2026-12-28', '2026-12-24')).toBe(1);
+    // Dec 25 is Christmas (Friday holiday): next trading day is Dec 28 = 1
+    expect(tradingDaysRemaining('2026-12-28', '2026-12-25')).toBe(1);
+    // Dec 26 Sat: only Dec 28 = 1
+    expect(tradingDaysRemaining('2026-12-28', '2026-12-26')).toBe(1);
+    // Dec 28 === expiration → 0
+    expect(tradingDaysRemaining('2026-12-28', '2026-12-28')).toBe(0);
+  });
+
+  it('statusForExpiration handles holiday week correctly for 1ST P.FVG', () => {
+    // Expiration on Mon Dec 28 (registered Dec 23 with PFVG=3)
+    expect(statusForExpiration('2026-12-28', '2026-12-23')).toBe('ACTIVE');
+    expect(statusForExpiration('2026-12-28', '2026-12-24')).toBe('EXPIRING_SOON');
+    expect(statusForExpiration('2026-12-28', '2026-12-25')).toBe('EXPIRING_SOON');
+    expect(statusForExpiration('2026-12-28', '2026-12-28')).toBe('EXPIRATION_DAY');
+    expect(statusForExpiration('2026-12-28', '2026-12-29')).toBe('EXPIRED');
   });
 });
 

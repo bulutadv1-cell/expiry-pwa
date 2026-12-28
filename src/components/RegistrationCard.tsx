@@ -7,17 +7,20 @@ import { StatusChip, StatusDot, statusClass } from './StatusChip';
 interface Props {
   view: RegistrationView;
   rthOrgTradingDays: number;
+  ndogTradingDays: number;
+  pfvgTradingDays: number;
+  nwogWeeks: [number, number, number];
   onDelete: (record: Registration) => void;
 }
 
-function ruleNote(kind: Registration['kind'], rthDays: number): string {
-  if (kind === 'NDOG') return '5 TRADING DAYS AFTER REGISTRATION';
-  if (kind === '1ST P.FVG') return '2 TRADING DAYS AFTER REGISTRATION';
-  if (kind === 'RTH/ORG') return `KEY DAY + ${rthDays} TRADING DAYS`;
-  return '5 · 7 · 8 WEEKS FROM SUNDAY';
+function ruleNote(kind: Registration['kind'], rthDays: number, ndogDays: number, pfvgDays: number, nwogW: [number, number, number]): string {
+  if (kind === 'NDOG') return `${ndogDays} TRADING DAYS AFTER REGISTRATION`;
+  if (kind === '1ST P.FVG') return `${pfvgDays} TRADING DAYS (INCL. REG DAY)`;
+  if (kind === 'RTH/ORG') return `${rthDays} TRADING DAYS (INCL. REG DAY)`;
+  return `${nwogW[0]} \u00b7 ${nwogW[1]} \u00b7 ${nwogW[2]} WEEKS FROM SUNDAY`;
 }
 
-export function RegistrationCard({ view, rthOrgTradingDays, onDelete }: Props) {
+export function RegistrationCard({ view, rthOrgTradingDays, ndogTradingDays, pfvgTradingDays, nwogWeeks, onDelete }: Props) {
   const { record, legs, status, isExpired } = view;
   const [confirming, setConfirming] = useState(false);
   const cardStatus = statusClass(status);
@@ -98,7 +101,7 @@ export function RegistrationCard({ view, rthOrgTradingDays, onDelete }: Props) {
       </div>
 
       <div className="reg-card__footer">
-        <span className="reg-card__rule">{ruleNote(record.kind, rthOrgTradingDays)}</span>
+        <span className="reg-card__rule">{ruleNote(record.kind, rthOrgTradingDays, ndogTradingDays, pfvgTradingDays, nwogWeeks)}</span>
         {isExpired ? (
           <button
             type="button"
