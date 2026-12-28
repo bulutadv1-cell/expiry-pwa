@@ -56,10 +56,93 @@ export function weekdayOf(value: ISODate): number {
   return parseISODate(value).getUTCDay();
 }
 
-/** Trading days are Monday–Friday only. Market holidays are intentionally ignored. */
+/**
+ * Fixed-date US market holidays (NYSE/Nasdaq).
+ * Month is 1-indexed. When a fixed holiday falls on Saturday the market
+ * observes it on Friday; when Sunday → Monday.
+ */
+const FIXED_HOLIDAYS: Array<{ month: number; day: number }> = [
+  { month: 1, day: 1 },   // New Year's Day
+  { month: 6, day: 19 },  // Juneteenth
+  { month: 7, day: 4 },   // Independence Day
+  { month: 12, day: 25 }, // Christmas Day
+];
+
+function observedFixed(year: number, month: number, day: number): ISODate {
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  const dow = dt.getUTCDay();
+  if (dow === 6) dt.setUTCDate(dt.getUTCDate() - 1);
+  else if (dow === 0) dt.setUTCDate(dt.getUTCDate() + 1);
+  return toISODate(dt);
+}
+
+function nthWeekday(year: number, month: number, nth: number, dow: number): ISODate {
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  let diff = dow - first.getUTCDay();
+  if (diff < 0) diff += 7;
+  const day = 1 + diff + (nth - 1) * 7;
+  return toISODate(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function lastMondayOfMay(year: number): ISODate {
+  const may31 = new Date(Date.UTC(year, 4, 31));
+  const diff = (may31.getUTCDay() - 1 + 7) % 7;
+  may31.setUTCDate(31 - diff);
+  return toISODate(may31);
+}
+
+function buildHolidays(year: number): Set<ISODate> {
+  const h = new Set<ISODate>();
+  for (const { month, day } of FIXED_HOLIDAYS) {
+    h.add(observedFixed(year, month, day));
+  }
+  h.add(nthWeekday(year, 1, 3, 1));   // MLK Day
+  h.add(nthWeekday(year, 2, 3, 1));   // Presidents' Day
+  h.add(lastMondayOfMay(year));        // Memorial Day
+  h.add(nthWeekday(year, 9, 1, 1));   // Labor Day
+  h.add(nthWeekday(year, 11, 4, 4));  // Thanksgiving
+  const goodFridays: Record<number, ISODate> = {
+    2025: '2025-04-18',
+    2026: '2026-04-03',
+    2027: '2027-03-26',
+    2028: '2028-04-14',
+    2029: '2029-03-30',
+    2030: '2030-04-19',
+  };
+  if (goodFridays[year]) h.add(goodFridays[year]);
+  return h;
+}
+
+const holidayCache = new Map<number, Set<ISODate>>();
+
+function getHolidays(year: number): Set<ISODate> {
+  let set = holidayCache.get(year);
+  if (!set) {
+    set = buildHolidays(year);
+    holidayCache.set(year, set);
+  }
+  return set;
+}
+
+/** Returns true when the date is a NYSE/Nasdaq market holiday. */
+export function isMarketHoliday(value: ISODate): boolean {
+  const dt = parseISODate(value);
+  return getHolidays(dt.getUTCFullYear()).has(value);
+}
+
+/** Trading days are Monday–Friday excluding US market holidays. */
 export function isTradingDay(value: ISODate): boolean {
   const weekday = weekdayOf(value);
-  return weekday >= 1 && weekday <= 5;
+  if (weekday === 0 || weekday === 6) return false;
+  return !isMarketHoliday(value);
+}
+
+/**
+ * NDOG registration eligibility: must be Mon–Thu (not Friday, not weekend)
+ */
+export function isValidNdogRegistrationDate(value: ISODate): boolean {
+  const weekday = weekdayOf(value);
+  return weekday >= 1 && weekday <= 4; // Mon–Thu only
 }
 
 export function isSunday(value: ISODate): boolean {

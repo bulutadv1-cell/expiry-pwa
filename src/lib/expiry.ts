@@ -4,6 +4,7 @@ import {
   calendarDaysBetween,
   isSunday,
   isValidISODate,
+  isValidNdogRegistrationDate,
   nextTradingDayAfter,
   parseHHMM,
   shortDate,
@@ -171,6 +172,12 @@ export function logicalKey(kind: Kind, registeredDate: ISODate): string {
 export function validateRegistrationInput(kind: Kind, registeredDate: string): string | null {
   if (!isValidISODate(registeredDate)) return 'Enter a valid registration date.';
   if (kind === 'NWOG' && !isSunday(registeredDate)) return 'NWOG accepts Sundays only.';
+  if (kind === 'NDOG') {
+    const weekday = weekdayOf(registeredDate);
+    if (weekday === 0) return 'NDOG accepts only Monday–Thursday (not Sunday).';
+    if (weekday === 5 || weekday === 6) return 'NDOG accepts only Monday–Thursday (not weekends).';
+    if (!isValidNdogRegistrationDate(registeredDate)) return 'NDOG accepts only Monday–Thursday (not weekends).';
+  }
   return null;
 }
 

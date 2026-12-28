@@ -23,22 +23,16 @@ function resultOf(
 }
 
 describe('autoRegister backfill', () => {
-  it('creates NDOG for weekdays after NY gap cutoff', () => {
-    // Monday 2026-12-28 in NY is still Dec 28 (NY is UTC-5, so 00:00Z = 19:00 prev day Dec 27)
-    // Use a time clearly after 18:00 NY on Monday Dec 28: 2026-12-29T00:00Z = 19:00 EST Dec 28
+  it('creates NDOG only for Mon–Thu, not Fri/weekend after NY gap cutoff', () => {
     const now = new Date('2026-12-29T00:00:00Z'); // 19:00 NY on Dec 28 (Monday)
-    const { created } = resultOf(
-      stateWith(),
-      {},
-      now,
-    );
+    const { created } = resultOf(stateWith(), {}, now);
     const ndogs = created.filter((r) => r.kind === 'NDOG');
     expect(ndogs.length).toBeGreaterThan(0);
-    // All created NDOG dates should be weekdays
+    // All created NDOG dates should be Mon–Thu (0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat)
     for (const r of ndogs) {
       const wd = new Date(r.registered_date + 'T00:00:00Z').getUTCDay();
       expect(wd).toBeGreaterThanOrEqual(1);
-      expect(wd).toBeLessThanOrEqual(5);
+      expect(wd).toBeLessThanOrEqual(4); // Mon–Thu
     }
   });
 

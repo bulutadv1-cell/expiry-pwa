@@ -93,6 +93,15 @@ describe('expiration rules', () => {
     expect(logicalKey('NDOG', '2026-08-18')).toBe('NDOG|2026-08-18');
     expect(buildDisplayName('RTH/ORG', '2026-08-18')).toBe('RTH/ORG 18 AUG');
   });
+
+  it('rejects NDOG registration on Friday, weekend', () => {
+    // Friday (weekday === 5)
+    expect(validateRegistrationInput('NDOG', '2026-08-21')).toBe('NDOG accepts only Monday–Thursday (not weekends).');
+    // Weekend - Saturday (weekday 6)
+    expect(validateRegistrationInput('NDOG', '2026-08-22')).toBe('NDOG accepts only Monday–Thursday (not weekends).');
+    // Sunday (weekday 0)
+    expect(validateRegistrationInput('NDOG', '2026-08-23')).toBe('NDOG accepts only Monday–Thursday (not Sunday).');
+  });
 });
 
 describe('status and countdown', () => {

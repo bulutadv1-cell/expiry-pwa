@@ -6,6 +6,7 @@ import {
   isTradingDay,
   type ISODate,
   todayISOInNY,
+  weekdayOf,
 } from './dates';
 import {
   createRegistrationWithSettings,
@@ -84,11 +85,11 @@ export function runAutoRegister(
   for (const date of dates) {
     const isWeekday = isTradingDay(date);
 
-    // NDOG: Mon–Fri, after NY gap cutoff (default 18:00)
+    // NDOG: Mon–Thu, not Friday/weekend, after NY gap cutoff (default 18:00)
     registerIfMissing(
       'NDOG',
       date,
-      isWeekday && date <= gapToday,
+      (weekdayOf(date) >= 1 && weekdayOf(date) <= 4) && date <= gapToday,
       'already registered',
     );
 
