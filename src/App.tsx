@@ -18,14 +18,16 @@ import {
 } from './lib/dates';
 import type { ISODate } from './lib/dates';
 import {
+  collectKinds,
   countByStatus,
   createRegistrationWithSettings,
+  DEFAULT_LIST_CONTROLS,
   evaluateRegistration,
+  filterAndSortViews,
   logicalKey,
-  sortViews,
   validateRegistrationInput,
 } from './lib/expiry';
-import type { Kind, Registration, Settings } from './lib/expiry';
+import type { Kind, ListControls, Registration, Settings, SortField, StatusFilter } from './lib/expiry';
 import { applyRemote, listRemote } from './lib/sheets';
 import {
   applySettings,
@@ -98,8 +100,7 @@ export default function App() {
   const rerunPullRef = useRef(false);
   const rerunAnnounceRef = useRef(false);
 
-  const [filterTab, setFilterTab] = useState<'open' | 'expired' | 'all'>('open');
-  const [kindFilter, setKindFilter] = useState<'ALL' | Kind>('ALL');
+  const [listControls, setListControls] = useState<ListControls>(DEFAULT_LIST_CONTROLS);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(
     null,
@@ -328,15 +329,24 @@ export default function App() {
   );
   const counts = useMemo(() => countByStatus(views), [views]);
 
-  const visibleViews = useMemo(() => {
-    const filtered = views.filter((view) => {
-      if (kindFilter !== 'ALL' && view.record.kind !== kindFilter) return false;
-      if (filterTab === 'open') return !view.isExpired;
-      if (filterTab === 'expired') return view.isExpired;
-      return true;
-    });
-    return sortViews(filtered);
-  }, [filterTab, kindFilter, views]);
+  const availableKinds = useMemo(() => collectKinds(views), [views]);
+
+  const updateControl = useCallback(<K extends keyof ListControls>(key: K, value: ListControls[K]) => {
+    setListControls((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
+  const resetControls = useCallback(() => setListControls(DEFAULT_LIST_CONTROLS), []);
+
+  const hasActiveFilters = listControls.kindFilter !== 'ALL' ||
+    listControls.statusFilter !== 'ALL' ||
+    listControls.searchQuery !== '' ||
+    listControls.sortField !== DEFAULT_LIST_CONTROLS.sortField ||
+    listControls.sortDirection !== DEFAULT_LIST_CONTROLS.sortDirection;
+
+  const visibleViews = useMemo(
+    () => filterAndSortViews(views, listControls),
+    [views, listControls],
+  );
 
   const sheetUrl = state.settings.sheetUrl.trim();
   const pendingCount = state.queue.length;
@@ -472,8 +482,7 @@ export default function App() {
             aria-label="Expiry home"
             onClick={(event) => {
               event.preventDefault();
-              setFilterTab('open');
-              setKindFilter('ALL');
+              resetControls();
               setNotice(null);
               window.scrollTo(0, 0);
             }}
@@ -570,6 +579,93 @@ export default function App() {
               </span>
             </div>
 
+            {/* Quick filter & sort controls */}
+            <div className="list-controls">
+              {/* Search */}
+              <div className="list-controls__search">
+                <input
+                  type="text"
+                  className="input input--sm"
+                  placeholder="Search name or date…"
+                  value={listControls.searchQuery}
+                  onChange={(e) => updateControl('searchQuery', e.target.value)}
+                  aria-label="Search registrations"
+                />
+              </div>
+
+              {/* Status filter segmented */}
+              <div className="segmented" role="group" aria-label="Status filter">
+                {([
+                  ['ALL', 'All'],
+                  ['ACTIVE', 'Active'],
+                  ['EXPIRING_SOON', 'Near expiry'],
+                  ['EXPIRED', 'Expired'],
+                ] as [StatusFilter, string][]).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`segmented__btn${listControls.statusFilter === val ? ' is-active' : ''}`}
+                    onClick={() => updateControl('statusFilter', val)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Kind filter chips */}
+              <div className="chip-row" role="group" aria-label="Type filter">
+                <button
+                  type="button"
+                  className={`filter-chip${listControls.kindFilter === 'ALL' ? ' is-active' : ''}`}
+                  onClick={() => updateControl('kindFilter', 'ALL')}
+                >
+                  All types
+                </button>
+                {availableKinds.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`filter-chip${listControls.kindFilter === k ? ' is-active' : ''}`}
+                    onClick={() => updateControl('kindFilter', k)}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+
+              {/* Sort controls */}
+              <div className="list-controls__sort">
+                <select
+                  className="input input--sm input--mono"
+                  value={listControls.sortField}
+                  onChange={(e) => updateControl('sortField', e.target.value as SortField)}
+                  aria-label="Sort by"
+                >
+                  <option value="nearest">Nearest expiry</option>
+                  <option value="newest">Newest registered</option>
+                  <option value="oldest">Oldest registered</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => updateControl('sortDirection', listControls.sortDirection === 'asc' ? 'desc' : 'asc')}
+                  title={listControls.sortDirection === 'asc' ? 'Ascending' : 'Descending'}
+                >
+                  {listControls.sortDirection === 'asc' ? '↑' : '↓'}
+                </button>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={resetControls}
+                    title="Reset all filters and sort"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+
             {visibleViews.length === 0 ? (
               <div className="empty">
                 <span className="empty__title">
@@ -578,7 +674,7 @@ export default function App() {
                 <span>
                   {views.length === 0
                     ? 'Add your first NDOG, NWOG, 1ST P.FVG or RTH/ORG date using the form.'
-                    : 'Try another status or type filter.'}
+                    : 'Try adjusting filters or search.'}
                 </span>
               </div>
             ) : (

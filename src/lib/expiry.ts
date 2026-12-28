@@ -612,6 +612,90 @@ export function sortViews(views: RegistrationView[]): RegistrationView[] {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Quick filter & sort controls for the REGISTRATIONS panel
+// ---------------------------------------------------------------------------
+
+export type StatusFilter = 'ALL' | 'ACTIVE' | 'EXPIRING_SOON' | 'EXPIRED';
+export type SortField = 'nearest' | 'newest' | 'oldest';
+export type SortDirection = 'asc' | 'desc';
+
+export interface ListControls {
+  kindFilter: 'ALL' | Kind;
+  statusFilter: StatusFilter;
+  searchQuery: string;
+  sortField: SortField;
+  sortDirection: SortDirection;
+}
+
+export const DEFAULT_LIST_CONTROLS: ListControls = {
+  kindFilter: 'ALL',
+  statusFilter: 'ALL',
+  searchQuery: '',
+  sortField: 'nearest',
+  sortDirection: 'asc',
+};
+
+/** Collect every distinct kind present in the data (including any future kinds). */
+export function collectKinds(views: RegistrationView[]): Kind[] {
+  const seen = new Set<Kind>();
+  for (const v of views) seen.add(v.record.kind);
+  // Return in canonical order, then any extras alphabetically
+  const canonical = KIND_ORDER.filter((k) => seen.has(k));
+  const extras = [...seen].filter((k) => !KIND_ORDER.includes(k)).sort();
+  return [...canonical, ...extras];
+}
+
+function matchesStatus(view: RegistrationView, status: StatusFilter): boolean {
+  if (status === 'ALL') return true;
+  if (status === 'ACTIVE') return !view.isExpired && view.status === 'ACTIVE';
+  if (status === 'EXPIRING_SOON') return !view.isExpired && (view.status === 'EXPIRING_SOON' || view.status === 'EXPIRATION_DAY');
+  if (status === 'EXPIRED') return view.isExpired;
+  return true;
+}
+
+function matchesSearch(view: RegistrationView, query: string): boolean {
+  if (!query) return true;
+  const q = query.toLowerCase();
+  return (
+    view.record.display_name.toLowerCase().includes(q) ||
+    view.record.registered_date.includes(q)
+  );
+}
+
+function compareForSort(a: RegistrationView, b: RegistrationView, field: SortField, dir: SortDirection): number {
+  let cmp = 0;
+  if (field === 'nearest') {
+    // Nearest expiration first (null dates go last)
+    const aDate = a.primaryLeg.date ?? '';
+    const bDate = b.primaryLeg.date ?? '';
+    if (!aDate && !bDate) cmp = 0;
+    else if (!aDate) cmp = 1;
+    else if (!bDate) cmp = -1;
+    else cmp = aDate < bDate ? -1 : aDate > bDate ? 1 : 0;
+  } else if (field === 'newest') {
+    cmp = a.record.registered_date > b.record.registered_date ? -1 : a.record.registered_date < b.record.registered_date ? 1 : 0;
+  } else if (field === 'oldest') {
+    cmp = a.record.registered_date < b.record.registered_date ? -1 : a.record.registered_date > b.record.registered_date ? 1 : 0;
+  }
+  return dir === 'desc' ? -cmp : cmp;
+}
+
+/**
+ * Pure function: filters and sorts views based on UI controls.
+ * Does NOT mutate the input array.
+ */
+export function filterAndSortViews(views: RegistrationView[], controls: ListControls): RegistrationView[] {
+  const filtered = views.filter((v) => {
+    if (controls.kindFilter !== 'ALL' && v.record.kind !== controls.kindFilter) return false;
+    if (!matchesStatus(v, controls.statusFilter)) return false;
+    if (!matchesSearch(v, controls.searchQuery.trim())) return false;
+    return true;
+  });
+
+  return filtered.sort((a, b) => compareForSort(a, b, controls.sortField, controls.sortDirection));
+}
+
 export interface PreviewLeg {
   label: string;
   date: ISODate;

@@ -12,9 +12,12 @@ import {
   buildDisplayName,
   buildWeeklyRadar,
   calendarDaysRemaining,
+  collectKinds,
   countByStatus,
   createRegistration,
+  DEFAULT_LIST_CONTROLS,
   evaluateRegistration,
+  filterAndSortViews,
   logicalKey,
   previewRegistration,
   singleExpirationFor,
@@ -23,7 +26,7 @@ import {
   tradingDaysRemaining,
   validateRegistrationInput,
 } from './expiry';
-import type { Registration } from './expiry';
+import type { ListControls, Registration } from './expiry';
 
 describe('trading day math', () => {
   it('treats Monday–Friday as trading days and weekends as non-trading', () => {
@@ -266,5 +269,120 @@ describe('calendar helpers', () => {
     expect(todayISOInTimeZone('UTC', instant)).toBe('2026-08-18');
     expect(shortDate('2026-08-18')).toBe('18 AUG');
     expect(addDaysISO('2026-08-31', 1)).toBe('2026-09-01');
+  });
+});
+
+describe('filterAndSortViews', () => {
+  const today = '2026-08-20';
+  const rows: Registration[] = [
+    createRegistration('NDOG', '2026-08-18', 3, 'ndog-1', ''), // expires Aug 25 → ACTIVE
+    createRegistration('NWOG', '2026-08-16', 3, 'nwog-1', ''), // 5w Sep 18 → ACTIVE
+    createRegistration('1ST P.FVG', '2026-08-19', 3, 'pfvg-1', ''), // expires Aug 21 → EXPIRING_SOON
+    createRegistration('RTH/ORG', '2026-08-10', 3, 'rth-exp', ''), // expired Aug 13 → EXPIRED
+    createRegistration('NDOG', '2026-08-06', 3, 'ndog-exp', ''), // expired Aug 13 → EXPIRED
+  ];
+  const views = rows.map((r) => evaluateRegistration(r, today));
+
+  it('returns all views with default controls', () => {
+    const result = filterAndSortViews(views, DEFAULT_LIST_CONTROLS);
+    expect(result).toHaveLength(5);
+  });
+
+  it('filters by kind', () => {
+    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, kindFilter: 'NDOG' };
+    const result = filterAndSortViews(views, controls);
+    expect(result).toHaveLength(2);
+    expect(result.every((v) => v.record.kind === 'NDOG')).toBe(true);
+  });
+
+  it('filters by status ACTIVE', () => {
+    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, statusFilter: 'ACTIVE' };
+    const result = filterAndSortViews(views, controls);
+    expect(result).toHaveLength(2);
+    expect(result.map((v) => v.record.id)).toEqual(expect.arrayContaining(['ndog-1', 'nwog-1']));
+  });
+
+  it('filters by status EXPIRING_SOON includes EXPIRATION_DAY', () => {
+    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, statusFilter: 'EXPIRING_SOON' };
+    const result = filterAndSortViews(views, controls);
+    expect(result).toHaveLength(1);
+    expect(result[0].record.id).toBe('pfvg-1');
+  });
+
+  it('filters by status EXPIRED', () => {
+    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, statusFilter: 'EXPIRED' };
+    const result = filterAndSortViews(views, controls);
+    expect(result).toHaveLength(2);
+    expect(result.every((v) => v.isExpired)).toBe(true);
+  });
+
+  it('searches by display_name case-insensitively', () => {
+    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, searchQuery: 'ndog' };
+    const result = filterAndSortViews(views, controls);
+    expect(result).toHaveLength(2);
+  });
+
+  it('searches by registered_date substring', () => {
+    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, searchQuery: '2026-08-19' };
+    const result = filterAndSortViews(views, controls);
+    expect(result).toHaveLength(1);
+    expect(result[0].record.id).toBe('pfvg-1');
+  });
+
+  it('sorts by nearest expiry ascending', () => {
+    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, sortField: 'nearest', sortDirection: 'asc' };
+    const result = filterAndSortViews(views, controls);
+    // Non-expired first sorted by expiry date asc, then expired
+    const nonExpired = result.filter((v) => !v.isExpired);
+    expect(nonExpired[0].record.id).toBe('pfvg-1'); // Aug 21
+    expect(nonExpired[1].record.id).toBe('ndog-1'); // Aug 25
+  });
+
+  it('sorts by newest registered descending', () => {
+    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, sortField: 'newest', sortDirection: 'asc' };
+    const result = filterAndSortViews(views, controls);
+    expect(result[0].record.id).toBe('pfvg-1'); // Aug 19
+  });
+
+  it('sorts by oldest registered', () => {
+    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, sortField: 'oldest', sortDirection: 'asc' };
+    const result = filterAndSortViews(views, controls);
+    expect(result[0].record.id).toBe('ndog-exp'); // Aug 6
+  });
+
+  it('reverses order with desc direction', () => {
+    const asc: ListControls = { ...DEFAULT_LIST_CONTROLS, sortField: 'newest', sortDirection: 'asc' };
+    const desc: ListControls = { ...DEFAULT_LIST_CONTROLS, sortField: 'newest', sortDirection: 'desc' };
+    const ascResult = filterAndSortViews(views, asc);
+    const descResult = filterAndSortViews(views, desc);
+    expect(descResult.map((v) => v.record.id)).toEqual(ascResult.map((v) => v.record.id).reverse());
+  });
+
+  it('combines kind + status + search filters', () => {
+    const controls: ListControls = {
+      ...DEFAULT_LIST_CONTROLS,
+      kindFilter: 'NDOG',
+      statusFilter: 'ACTIVE',
+      searchQuery: '18 AUG',
+    };
+    const result = filterAndSortViews(views, controls);
+    expect(result).toHaveLength(1);
+    expect(result[0].record.id).toBe('ndog-1');
+  });
+});
+
+describe('collectKinds', () => {
+  it('returns kinds present in views in canonical order', () => {
+    const today = '2026-08-20';
+    const rows = [
+      createRegistration('RTH/ORG', '2026-08-18', 3, 'a', ''),
+      createRegistration('NDOG', '2026-08-18', 3, 'b', ''),
+    ];
+    const views = rows.map((r) => evaluateRegistration(r, today));
+    expect(collectKinds(views)).toEqual(['NDOG', 'RTH/ORG']);
+  });
+
+  it('returns empty array for no views', () => {
+    expect(collectKinds([])).toEqual([]);
   });
 });
