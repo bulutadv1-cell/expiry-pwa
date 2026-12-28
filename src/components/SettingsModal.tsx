@@ -396,6 +396,28 @@ export function SettingsModal({
                 <span className="switch__knob" />
               </button>
             </div>
+            <div className="toggle-row">
+              <div>
+                <span className="toggle-row__title" id="auto-delete-label">
+                  Auto-delete expired
+                </span>
+                <p className="toggle-row__desc">
+                  When on, expired registrations are removed on app open and sync — before changes
+                  are pushed to the sheet. NWOG expires only after its 5, 7 and 8-week dates have
+                  all passed.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoDelete}
+                aria-labelledby="auto-delete-label"
+                className={`switch${autoDelete ? ' is-on' : ''}`}
+                onClick={() => setAutoDelete((value) => !value)}
+              >
+                <span className="switch__knob" />
+              </button>
+            </div>
             <p className="field__hint">
               Changing any coefficient recalculates existing records of the affected kind(s) and
               queues them for sync. Backfill only creates records whose (kind + date) key is not
