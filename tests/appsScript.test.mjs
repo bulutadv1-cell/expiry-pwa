@@ -96,6 +96,17 @@ function createHarness({
         }
       }
     }
+
+    setBackground() { return this; }
+    setFontColor() { return this; }
+    setFontFamily() { return this; }
+    setFontSize() { return this; }
+    setFontWeight() { return this; }
+    setHorizontalAlignment() { return this; }
+    setVerticalAlignment() { return this; }
+    setBorder() { return this; }
+    merge() { return this; }
+    setValue() { return this; }
   }
 
   class FakeSheet {
@@ -139,6 +150,35 @@ function createHarness({
     setFrozenRows(count) {
       this.frozenRows = count;
     }
+
+    setRightToLeft() {
+      return this;
+    }
+
+    setRowHeight() {
+      return this;
+    }
+
+    clear() {
+      this.data = [];
+      return this;
+    }
+
+    setHiddenGridlines() {
+      return this;
+    }
+
+    getSheetId() {
+      return 0;
+    }
+
+    hideSheet() {
+      return this;
+    }
+
+    getLastColumn() {
+      return this.data.reduce((max, row) => Math.max(max, row.length), 0);
+    }
   }
 
   spreadsheet = {
@@ -152,6 +192,8 @@ function createHarness({
       this.sheets.set(name, sheet);
       return sheet;
     },
+    setActiveSheet() {},
+    moveActiveSheet() {},
   };
 
   if (initialRows) {
@@ -166,6 +208,13 @@ function createHarness({
       env.openByIdCalls.push(id);
       if (sheetId && id === sheetId) return spreadsheet;
       throw new Error('Unknown spreadsheet id.');
+    },
+    BorderStyle: {
+      SOLID: 'SOLID',
+      DASHED: 'DASHED',
+      DOTTED: 'DOTTED',
+      DOUBLE: 'DOUBLE',
+      NONE: 'NONE',
     },
   };
 
@@ -223,6 +272,8 @@ function createHarness({
 
   const Session = { getScriptTimeZone: () => 'Asia/Tehran' };
 
+  const Logger = { log() {} };
+
   const api = vm.runInNewContext(`${SOURCE}\n;({ doGet: doGet, doPost: doPost });`, {
     SpreadsheetApp,
     LockService,
@@ -230,6 +281,7 @@ function createHarness({
     ContentService,
     Utilities,
     Session,
+    Logger,
     console,
   });
 
