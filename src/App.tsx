@@ -27,7 +27,7 @@ import {
   logicalKey,
   validateRegistrationInput,
 } from './lib/expiry';
-import type { Kind, ListControls, Registration, Settings, SortField, StatusFilter } from './lib/expiry';
+import type { Kind, ListControls, Registration, Settings, StatusFilter } from './lib/expiry';
 import { applyRemote, listRemote } from './lib/sheets';
 import {
   applySettings,
@@ -339,8 +339,6 @@ export default function App() {
 
   const hasActiveFilters = listControls.kindFilter !== 'ALL' ||
     listControls.statusFilter !== 'ALL' ||
-    listControls.searchQuery !== '' ||
-    listControls.sortField !== DEFAULT_LIST_CONTROLS.sortField ||
     listControls.sortDirection !== DEFAULT_LIST_CONTROLS.sortDirection;
 
   const visibleViews = useMemo(
@@ -581,35 +579,43 @@ export default function App() {
 
             {/* Quick filter & sort controls */}
             <div className="list-controls">
-              {/* Search */}
-              <div className="list-controls__search">
-                <input
-                  type="text"
-                  className="input input--sm"
-                  placeholder="Search name or date…"
-                  value={listControls.searchQuery}
-                  onChange={(e) => updateControl('searchQuery', e.target.value)}
-                  aria-label="Search registrations"
-                />
-              </div>
-
-              {/* Status filter segmented */}
-              <div className="segmented" role="group" aria-label="Status filter">
-                {([
-                  ['ALL', 'All'],
-                  ['ACTIVE', 'Active'],
-                  ['EXPIRING_SOON', 'Near expiry'],
-                  ['EXPIRED', 'Expired'],
-                ] as [StatusFilter, string][]).map(([val, label]) => (
+              <div className="list-controls__top">
+                {/* Status filter segmented + direction toggle */}
+                <div className="segmented" role="group" aria-label="Status filter">
+                  {([
+                    ['ALL', 'All'],
+                    ['ACTIVE', 'Active'],
+                    ['EXPIRING_SOON', 'Near expiry'],
+                  ] as [StatusFilter, string][]).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`segmented__btn${listControls.statusFilter === val ? ' is-active' : ''}`}
+                      onClick={() => updateControl('statusFilter', val)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => updateControl('sortDirection', listControls.sortDirection === 'asc' ? 'desc' : 'asc')}
+                  title={listControls.sortDirection === 'asc' ? 'Ascending' : 'Descending'}
+                  aria-label="Toggle sort direction"
+                >
+                  {listControls.sortDirection === 'asc' ? '↑' : '↓'}
+                </button>
+                {hasActiveFilters && (
                   <button
-                    key={val}
                     type="button"
-                    className={`segmented__btn${listControls.statusFilter === val ? ' is-active' : ''}`}
-                    onClick={() => updateControl('statusFilter', val)}
+                    className="btn btn--ghost btn--sm"
+                    onClick={resetControls}
+                    title="Reset all filters"
                   >
-                    {label}
+                    Reset
                   </button>
-                ))}
+                )}
               </div>
 
               {/* Kind filter chips */}
@@ -632,38 +638,6 @@ export default function App() {
                   </button>
                 ))}
               </div>
-
-              {/* Sort controls */}
-              <div className="list-controls__sort">
-                <select
-                  className="input input--sm input--mono"
-                  value={listControls.sortField}
-                  onChange={(e) => updateControl('sortField', e.target.value as SortField)}
-                  aria-label="Sort by"
-                >
-                  <option value="nearest">Nearest expiry</option>
-                  <option value="newest">Newest registered</option>
-                  <option value="oldest">Oldest registered</option>
-                </select>
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--sm"
-                  onClick={() => updateControl('sortDirection', listControls.sortDirection === 'asc' ? 'desc' : 'asc')}
-                  title={listControls.sortDirection === 'asc' ? 'Ascending' : 'Descending'}
-                >
-                  {listControls.sortDirection === 'asc' ? '↑' : '↓'}
-                </button>
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--sm"
-                    onClick={resetControls}
-                    title="Reset all filters and sort"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
             </div>
 
             {visibleViews.length === 0 ? (
@@ -674,7 +648,7 @@ export default function App() {
                 <span>
                   {views.length === 0
                     ? 'Add your first NDOG, NWOG, 1ST P.FVG or RTH/ORG date using the form.'
-                    : 'Try adjusting filters or search.'}
+                    : 'Try adjusting filters.'}
                 </span>
               </div>
             ) : (

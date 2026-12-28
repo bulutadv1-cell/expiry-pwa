@@ -309,61 +309,29 @@ describe('filterAndSortViews', () => {
     expect(result[0].record.id).toBe('pfvg-1');
   });
 
-  it('filters by status EXPIRED', () => {
-    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, statusFilter: 'EXPIRED' };
-    const result = filterAndSortViews(views, controls);
-    expect(result).toHaveLength(2);
-    expect(result.every((v) => v.isExpired)).toBe(true);
-  });
-
-  it('searches by display_name case-insensitively', () => {
-    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, searchQuery: 'ndog' };
-    const result = filterAndSortViews(views, controls);
-    expect(result).toHaveLength(2);
-  });
-
-  it('searches by registered_date substring', () => {
-    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, searchQuery: '2026-08-19' };
-    const result = filterAndSortViews(views, controls);
-    expect(result).toHaveLength(1);
-    expect(result[0].record.id).toBe('pfvg-1');
-  });
-
-  it('sorts by nearest expiry ascending', () => {
-    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, sortField: 'nearest', sortDirection: 'asc' };
-    const result = filterAndSortViews(views, controls);
-    // Non-expired first sorted by expiry date asc, then expired
+  it('sorts by nearest expiry ascending by default', () => {
+    const result = filterAndSortViews(views, DEFAULT_LIST_CONTROLS);
     const nonExpired = result.filter((v) => !v.isExpired);
     expect(nonExpired[0].record.id).toBe('pfvg-1'); // Aug 21
     expect(nonExpired[1].record.id).toBe('ndog-1'); // Aug 25
   });
 
-  it('sorts by newest registered descending', () => {
-    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, sortField: 'newest', sortDirection: 'asc' };
-    const result = filterAndSortViews(views, controls);
-    expect(result[0].record.id).toBe('pfvg-1'); // Aug 19
-  });
-
-  it('sorts by oldest registered', () => {
-    const controls: ListControls = { ...DEFAULT_LIST_CONTROLS, sortField: 'oldest', sortDirection: 'asc' };
-    const result = filterAndSortViews(views, controls);
-    expect(result[0].record.id).toBe('ndog-exp'); // Aug 6
-  });
-
-  it('reverses order with desc direction', () => {
-    const asc: ListControls = { ...DEFAULT_LIST_CONTROLS, sortField: 'newest', sortDirection: 'asc' };
-    const desc: ListControls = { ...DEFAULT_LIST_CONTROLS, sortField: 'newest', sortDirection: 'desc' };
+  it('reverses expiry order with desc direction for non-expired', () => {
+    const asc: ListControls = { ...DEFAULT_LIST_CONTROLS, sortDirection: 'asc' };
+    const desc: ListControls = { ...DEFAULT_LIST_CONTROLS, sortDirection: 'desc' };
     const ascResult = filterAndSortViews(views, asc);
     const descResult = filterAndSortViews(views, desc);
-    expect(descResult.map((v) => v.record.id)).toEqual(ascResult.map((v) => v.record.id).reverse());
+    // Non-expired records have distinct expiry dates, so desc reverses their order
+    const ascNonExpired = ascResult.filter((v) => !v.isExpired);
+    const descNonExpired = descResult.filter((v) => !v.isExpired);
+    expect(descNonExpired.map((v) => v.record.id)).toEqual(ascNonExpired.map((v) => v.record.id).reverse());
   });
 
-  it('combines kind + status + search filters', () => {
+  it('combines kind + status filters', () => {
     const controls: ListControls = {
       ...DEFAULT_LIST_CONTROLS,
       kindFilter: 'NDOG',
       statusFilter: 'ACTIVE',
-      searchQuery: '18 AUG',
     };
     const result = filterAndSortViews(views, controls);
     expect(result).toHaveLength(1);
