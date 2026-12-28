@@ -16,7 +16,8 @@ const WEEKDAYS_LONG = [
   'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
 ];
 
-export const DEFAULT_TIMEZONE = 'Asia/Tehran';
+/** Canonical timezone for all date math, auto-register cutoffs, and UI display. */
+export const DEFAULT_TIMEZONE = 'America/New_York';
 export const NY_TIMEZONE = 'America/New_York';
 
 export function pad2(value: number): string {

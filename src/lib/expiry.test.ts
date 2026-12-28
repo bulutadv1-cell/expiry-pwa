@@ -260,7 +260,7 @@ describe('sortViews', () => {
 
 describe('calendar helpers', () => {
   it('computes today in a timezone and formats short dates', () => {
-    const instant = new Date('2026-08-18T22:30:00.000Z'); // 03:00 next day in Tehran
+    const instant = new Date('2026-08-18T22:30:00.000Z'); // 03:00 next day in Tehran; 18:30 same day in New York (EDT)
     expect(todayISOInTimeZone('Asia/Tehran', instant)).toBe('2026-08-19');
     expect(todayISOInTimeZone('America/New_York', instant)).toBe('2026-08-18');
     expect(todayISOInTimeZone('UTC', instant)).toBe('2026-08-18');

@@ -60,10 +60,12 @@ export function loadState(): AppState {
     if (!parsed || typeof parsed !== 'object') return createDefaultState();
 
     const settingsRaw = (parsed.settings ?? {}) as Partial<Settings>;
-    const timezone =
+    let timezone =
       typeof settingsRaw.timezone === 'string' && isValidTimeZone(settingsRaw.timezone)
         ? settingsRaw.timezone
         : DEFAULT_TIMEZONE;
+    // Migration: users who had the old default (Asia/Tehran) move to the new canonical default.
+    if (timezone === 'Asia/Tehran') timezone = 'America/New_York';
     const settings: Settings = {
       timezone,
       rthOrgTradingDays: normalizeRthDays(

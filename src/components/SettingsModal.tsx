@@ -183,7 +183,7 @@ export function SettingsModal({
                   list="timezone-options"
                   spellCheck={false}
                   autoComplete="off"
-                  placeholder="IANA timezone, e.g. Asia/Tehran"
+                  placeholder="IANA timezone, e.g. America/New_York"
                   value={timezone}
                   onChange={(event) => setTimezone(event.target.value)}
                 />
@@ -195,8 +195,9 @@ export function SettingsModal({
                   ))}
                 </datalist>
                 <p className="field__hint">
-                  Today&apos;s date is computed in this IANA timezone. Default: Asia/Tehran
-                  (UTC+03:30).
+                  All expiration math, cutoffs, and auto-register use America/New_York.
+                  This setting controls the display timezone for today&apos;s date.
+                  Default: America/New_York (EST/EDT).
                 </p>
               </div>
               <div className="field">

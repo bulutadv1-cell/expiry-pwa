@@ -46,7 +46,8 @@ export interface Registration {
   updated_at: string;
 }
 
-export const DEFAULT_TIMEZONE = 'Asia/Tehran';
+/** Canonical timezone — all date math, cutoffs, and display default to New York. */
+export const DEFAULT_TIMEZONE = 'America/New_York';
 
 export interface Settings {
   timezone: string;
@@ -79,11 +80,11 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export const TIMEZONE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'Asia/Tehran', label: 'Asia/Tehran — Iran' },
-  { value: 'America/New_York', label: 'America/New_York — New York' },
+  { value: 'America/New_York', label: 'America/New_York — New York (default)' },
   { value: 'America/Chicago', label: 'America/Chicago — Chicago' },
   { value: 'Europe/London', label: 'Europe/London — London' },
   { value: 'Europe/Berlin', label: 'Europe/Berlin — Berlin' },
+  { value: 'Asia/Tehran', label: 'Asia/Tehran — Iran' },
   { value: 'Asia/Dubai', label: 'Asia/Dubai — Dubai' },
   { value: 'Asia/Tokyo', label: 'Asia/Tokyo — Tokyo' },
   { value: 'UTC', label: 'UTC' },
