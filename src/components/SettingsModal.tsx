@@ -496,10 +496,10 @@ export function SettingsModal({
               </span>
               {settings.sheetUrl && settings.sheetUrl.startsWith('http') && (
                 <a
-                  href={settings.sheetUrl}
+                  href="https://docs.google.com/spreadsheets/d/1lXdrCxtj3B_28fGhk0qDtCTIQRoG63s_F-ISRqLwoAg/edit?gid=1136039503#gid=1136039503"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="open-sheet-link"
+                  className="btn btn--ghost btn--sm open-sheet-link"
                   title="Open Google Sheet"
                 >
                   <SheetIcon width={14} height={14} /> Open Sheet
