@@ -4,9 +4,7 @@ import {
   CloseIcon,
   DownloadIcon,
   LogoMark,
-  MoonIcon,
   SettingsIcon,
-  SunIcon,
   SyncIcon,
 } from './components/Icons';
 import { RadarChart } from './components/RadarChart';
@@ -61,17 +59,6 @@ function loadInitialState(): AppState {
   return purged.state;
 }
 
-function loadTheme(): 'dark' | 'light' {
-  if (typeof localStorage === 'undefined') return 'dark';
-  try {
-    const raw = localStorage.getItem('expiry-pwa:theme');
-    if (raw === 'dark' || raw === 'light') return raw;
-  } catch {
-    // fall through to default
-  }
-  return 'dark';
-}
-
 interface StatTileProps {
   label: string;
   value: number;
@@ -99,8 +86,6 @@ export default function App() {
 
   const [today, setToday] = useState<ISODate>(() => todayISOInTimeZone(state.settings.timezone));
   const todayRef = useRef(today);
-
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
 
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine,
@@ -242,16 +227,6 @@ export default function App() {
     updateState(() => purged.state);
     return purged.removed.length;
   }, [refreshToday, updateState]);
-
-  // Persist theme and apply data-theme attribute.
-  useEffect(() => {
-    try {
-      localStorage.setItem('expiry-pwa:theme', theme);
-    } catch {
-      // ignore
-    }
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
 
   // Unified startup / reconnect / visibility trigger:
   //   1. refresh today
@@ -454,10 +429,6 @@ export default function App() {
     }
   }, [refreshToday, updateState, handleStartupTriggers]);
 
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
-
   const handleManualSync = useCallback(() => {
     if (!stateRef.current.settings.sheetUrl.trim()) {
       setSettingsOpen(true);
@@ -525,15 +496,6 @@ export default function App() {
                 <DownloadIcon width={15} height={15} /> Install
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={toggleTheme}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
-            >
-              {theme === 'dark' ? <SunIcon width={15} height={15} /> : <MoonIcon width={15} height={15} />}
-            </button>
             <button type="button" className="btn btn--ghost" onClick={() => setSettingsOpen(true)}>
               <SettingsIcon width={15} height={15} /> Settings
             </button>
