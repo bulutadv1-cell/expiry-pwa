@@ -60,7 +60,13 @@ function pl(count: number, noun: string): string {
 /** Load persisted state and apply auto-delete expired once, on open, if enabled. */
 function loadInitialState(): { state: AppState; initialPurgeCount: number } {
   const loaded = loadState();
-  const queueNeedsReview = loaded.meta.queueReviewRequired || ((loaded.meta.remoteRevision || 0) <= 0 && loaded.queue.length > 0);
+  // Any queue that survives a page restart must be reviewed before it can be replayed.
+  // Persist the pause before startup effects or automatic expiry cleanup can run.
+  if (loaded.queue.length > 0 && !loaded.meta.queueReviewRequired) {
+    loaded.meta = { ...loaded.meta, queueReviewRequired: true };
+    saveState(loaded);
+  }
+  const queueNeedsReview = loaded.meta.queueReviewRequired || loaded.queue.length > 0;
   if (!loaded.settings.autoDeleteExpired || queueNeedsReview) return { state: loaded, initialPurgeCount: 0 };
   const t = todayISOInTimeZone('America/New_York');
   const purged = purgeExpiredLocally(loaded, t);
@@ -244,7 +250,15 @@ export default function App() {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      updateState((prev) => ({ ...prev, meta: { ...prev.meta, lastError: message } }));
+      updateState((prev) => ({
+        ...prev,
+        meta: {
+          ...prev.meta,
+          lastError: message,
+          // A failed push must not be retried automatically on a later startup.
+          queueReviewRequired: prev.queue.length > 0 ? true : prev.meta.queueReviewRequired,
+        },
+      }));
       if (announce) {
         setNotice({ tone: 'error', text: `Sync failed: ${message}` });
       }
