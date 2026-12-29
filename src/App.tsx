@@ -46,16 +46,12 @@ import {
   saveState,
   saveRecoveredState,
 } from './lib/storage';
-import { runAutoRegister, type AutoRegisterResult } from './lib/autoRegister';
+import { runAutoRegister } from './lib/autoRegister';
 import type { AppState } from './lib/storage';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
-}
-
-function pl(count: number, noun: string): string {
-  return `${noun}${count === 1 ? '' : 's'}`;
 }
 
 /** Load persisted state without mutating records before a successful cloud read. */
@@ -464,7 +460,6 @@ export default function App() {
   }, [refreshToday, updateState]);
 
   const handleDelete = useCallback((record: Registration) => {
-    const current = stateRef.current;
     if (syncingRef.current) {
       setNotice({ tone: 'info', text: 'A sync is in progress. Wait until it finishes before deleting records.' });
       return;
@@ -592,7 +587,6 @@ export default function App() {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    const current = stateRef.current;
     if (syncingRef.current) {
       setNotice({ tone: 'info', text: 'A sync is in progress. Wait until it finishes before importing records.' });
       return;
