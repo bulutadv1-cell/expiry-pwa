@@ -466,10 +466,15 @@ function normalizeRecord_(raw) {
 
   if (kind === 'NWOG') {
     ndogExpiration = '';
+    nwog5 = weeklyExpirationFromSunday_(registeredDate, 5);
+    nwog7 = weeklyExpirationFromSunday_(registeredDate, 7);
+    nwog8 = weeklyExpirationFromSunday_(registeredDate, 8);
   } else {
     nwog5 = '';
     nwog7 = '';
     nwog8 = '';
+    var tradingDays = kind === 'NDOG' ? 5 : kind === '1ST P.FVG' ? 2 : 4;
+    ndogExpiration = addTradingDays_(registeredDate, tradingDays);
   }
 
   var displayName = text_(raw.display_name) || kind + ' ' + shortDate_(registeredDate);
@@ -518,6 +523,25 @@ function isValidIsoDate_(value) {
 function weekdayUtc_(isoDate) {
   var parts = isoDate.split('-');
   return new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))).getUTCDay();
+}
+
+function addTradingDays_(isoDate, count) {
+  var parts = isoDate.split('-');
+  var date = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+  var added = 0;
+  while (added < count) {
+    date.setUTCDate(date.getUTCDate() + 1);
+    var day = date.getUTCDay();
+    if (day >= 1 && day <= 5) added += 1;
+  }
+  return date.getUTCFullYear() + '-' + pad2_(date.getUTCMonth() + 1) + '-' + pad2_(date.getUTCDate());
+}
+
+function weeklyExpirationFromSunday_(isoDate, weeks) {
+  var parts = isoDate.split('-');
+  var date = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+  date.setUTCDate(date.getUTCDate() + 5 + (weeks - 1) * 7);
+  return date.getUTCFullYear() + '-' + pad2_(date.getUTCMonth() + 1) + '-' + pad2_(date.getUTCDate());
 }
 
 function shortDate_(isoDate) {
