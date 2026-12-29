@@ -87,6 +87,7 @@ function createHarness({
           this.sheet.formats.set(`${this.row + r},${this.col + c}`, format);
         }
       }
+      return this;
     }
 
     clearContent() {
@@ -178,6 +179,10 @@ function createHarness({
 
     getLastColumn() {
       return this.data.reduce((max, row) => Math.max(max, row.length), 0);
+    }
+
+    deleteRow(row) {
+      this.data.splice(row - 1, 1);
     }
   }
 
@@ -331,7 +336,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     });
     expect(app.env.lockWaits).toBe(0);
 
-    expect(app.post({ action: 'list', token: 'secret' })).toEqual({ ok: true, records: [] });
+    expect(app.post({ action: 'list', token: 'secret' })).toEqual({ ok: true, records: [], tombstones: [] });
     expect(app.env.lockWaitMs).toEqual([30000]);
     expect(app.env.lockWaits).toBe(1);
     expect(app.env.lockReleases).toBe(1);
@@ -344,7 +349,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
 
     const open = createHarness();
     expect(open.get().tokenRequired).toBe(false);
-    expect(open.post({ action: 'list' })).toEqual({ ok: true, records: [] });
+    expect(open.post({ action: 'list' })).toEqual({ ok: true, records: [], tombstones: [] });
   });
 
   it('returns JSON errors for bad requests and always releases the lock', () => {
@@ -647,6 +652,27 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     });
     expect(app.env.lockHeld).toBe(false);
     expect(app.env.lockReleases).toBe(app.env.lockWaits);
+  });
+
+  it('retains deletion tombstones and rejects stale offline upserts', () => {
+    const app = createHarness();
+    const oldRecord = makeRecord({ id: 'offline-old', updated_at: '2026-08-18T12:00:00.000Z' });
+    expect(app.post({ action: 'upsert', record: oldRecord }).ok).toBe(true);
+    expect(app.post({ action: 'delete', id: 'offline-old' }).deletes).toBe(1);
+    const snapshot = app.post({ action: 'list' });
+    expect(snapshot.records).toHaveLength(0);
+    expect(snapshot.tombstones).toHaveLength(1);
+    expect(snapshot.tombstones[0].id).toBe('offline-old');
+
+    // An offline client with an older copy cannot recreate the deleted row.
+    expect(app.post({ action: 'upsert', record: oldRecord })).toMatchObject({ ok: true, upserts: 0 });
+    expect(app.post({ action: 'list' }).records).toHaveLength(0);
+
+    // An intentional, newer recreation clears the tombstone.
+    const newer = { ...oldRecord, updated_at: '2099-01-01T00:00:00.000Z', display_name: 'NEWER' };
+    expect(app.post({ action: 'upsert', record: newer })).toMatchObject({ ok: true, upserts: 1 });
+    expect(app.post({ action: 'list' }).tombstones).toHaveLength(0);
+    expect(app.post({ action: 'list' }).records[0].display_name).toBe('NEWER');
   });
 
   it('leaves the sheet untouched when any record in a sync batch is invalid', () => {
