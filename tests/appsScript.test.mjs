@@ -41,6 +41,7 @@ function createHarness({
     lockWaits: 0,
     lockReleases: 0,
     lockWaitMs: [],
+    dashboardClearsWhileLocked: 0,
     openByIdCalls: [],
   };
 
@@ -161,6 +162,7 @@ function createHarness({
     }
 
     clear() {
+      if (this.name === 'Dashboard' && env.lockHeld) env.dashboardClearsWhileLocked += 1;
       this.data = [];
       return this;
     }
@@ -226,11 +228,12 @@ function createHarness({
   const LockService = {
     getScriptLock() {
       return {
-        waitLock(ms) {
-          if (env.lockHeld) throw new Error('Fake lock is already held.');
-          env.lockHeld = true;
+        tryLock(ms) {
           env.lockWaits += 1;
           env.lockWaitMs.push(ms);
+          if (env.lockHeld) return false;
+          env.lockHeld = true;
+          return true;
         },
         releaseLock() {
           if (!env.lockHeld) throw new Error('Fake lock is not held.');
@@ -337,7 +340,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     expect(app.env.lockWaits).toBe(0);
 
     expect(app.post({ action: 'list', token: 'secret' })).toEqual({ ok: true, records: [], tombstones: [], revision: 0 });
-    expect(app.env.lockWaitMs).toEqual([30000]);
+    expect(app.env.lockWaitMs).toEqual([10000]);
     expect(app.env.lockWaits).toBe(1);
     expect(app.env.lockReleases).toBe(1);
     expect(app.env.lockHeld).toBe(false);
@@ -395,6 +398,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     const list = () => app.post({ action: 'list' }).records;
 
     expect(upsert(makeRecord({ id: 'r1' }))).toEqual({ ok: true, upserts: 1, deletes: 0 });
+    expect(app.env.dashboardClearsWhileLocked).toBe(0);
     expect(list()).toHaveLength(1);
     expect(list()[0]).toMatchObject({
       id: 'r1',
