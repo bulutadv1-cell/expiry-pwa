@@ -40,7 +40,7 @@ export function loadRecoveryConnection(): RecoveryConnection | null {
     const raw = localStorage.getItem(RECOVERY_CONNECTION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RecoveryConnection>;
-    if (typeof parsed.sheetUrl !== 'string' || !/^https?:\\/\\//i.test(parsed.sheetUrl.trim())) return null;
+    if (typeof parsed.sheetUrl !== 'string' || !/^https?:\/\//i.test(parsed.sheetUrl.trim())) return null;
     return { sheetUrl: parsed.sheetUrl.trim(), syncToken: typeof parsed.syncToken === 'string' ? parsed.syncToken : '' };
   } catch { return null; }
 }
