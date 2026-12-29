@@ -461,11 +461,20 @@ export function mergeRemoteIntoState(
 
     const local = records.find((record) => record.id === remote.id);
     if (local) {
-      // Local edits that have not been pushed yet always win.
-      if (hasOp(remote.id, 'upsert')) continue;
-
-      const localTime = Date.parse(local.updated_at || '');
+      const pendingUpsert = queue.find((op) => op.id === remote.id && op.type === 'upsert');
+      const localTime = pendingUpsert?.type === 'upsert'
+        ? Date.parse(pendingUpsert.record.updated_at || '')
+        : Date.parse(local.updated_at || '');
       const remoteTime = Date.parse(remote.updated_at || '');
+      // If the server already has an equal/newer version, the pending local
+      // upsert is resolved by the remote state and must not be retried forever.
+      if (pendingUpsert && Number.isFinite(localTime) && Number.isFinite(remoteTime) && remoteTime >= localTime) {
+        queue = queue.filter((op) => op.id !== remote.id);
+        records = records.map((record) => record.id === remote.id ? remote : record);
+        continue;
+      }
+      if (pendingUpsert) continue;
+
       if (Number.isFinite(remoteTime) && (!Number.isFinite(localTime) || remoteTime >= localTime)) {
         const key = logicalKey(remote.kind, remote.registered_date);
         const collides = records.some(
