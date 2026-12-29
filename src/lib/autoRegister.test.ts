@@ -118,6 +118,14 @@ describe('autoRegister backfill', () => {
     }
   });
 
+  it('never backfills registrations whose full expiration window has already passed', () => {
+    const now = new Date('2026-12-29T00:00:00Z');
+    const { created, skipped } = resultOf(stateWith(), {}, now);
+    expect(created.every((record) => !evaluateRegistration(record, '2026-12-28', DEFAULT_SETTINGS).isExpired)).toBe(true);
+    expect(skipped.some((item) => item.reason === 'already expired')).toBe(true);
+    expect(created.some((record) => record.registered_date <= '2026-12-14')).toBe(false);
+  });
+
   it('does not auto-register when autoRegisterDue is off', () => {
     const now = new Date('2026-12-29T00:00:00Z');
     const { created } = resultOf(

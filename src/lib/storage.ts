@@ -254,6 +254,119 @@ export function applySettings(state: AppState, nextSettings: Settings): AppState
 }
 
 /**
+ * Reconcile a paused queue against a full cloud snapshot without sending writes.
+ * Only operations already reflected by the server (or superseded by a newer
+ * server tombstone) are removed. Unresolved operations remain paused.
+ */
+export function reconcilePausedQueueWithSnapshot(
+  state: AppState,
+  remoteRaw: unknown[],
+  tombstones: DeletionTombstone[],
+  remoteRevision: number,
+): AppState {
+  const remoteRecords: Registration[] = [];
+  const remoteById = new Map<string, Registration>();
+  const remoteLogicalKeys = new Set<string>();
+  for (const raw of remoteRaw) {
+    const record = sanitizeRecord(raw);
+    if (!record || remoteById.has(record.id)) continue;
+    remoteById.set(record.id, record);
+    remoteLogicalKeys.add(logicalKey(record.kind, record.registered_date));
+    remoteRecords.push(record);
+  }
+
+  const tombstonesById = new Map<string, number>();
+  for (const item of tombstones) {
+    const deletedAt = Date.parse(item.deleted_at || '');
+    if (item.id && Number.isFinite(deletedAt)) {
+      tombstonesById.set(item.id, Math.max(tombstonesById.get(item.id) ?? 0, deletedAt));
+    }
+  }
+
+  const queue = state.queue.filter((op) => {
+    const remote = remoteById.get(op.id);
+    const deletedAt = tombstonesById.get(op.id);
+    if (op.type === 'delete') {
+      // A delete is complete only when the row is absent and the server has
+      // an explicit tombstone for that exact ID.
+      return remote !== undefined || deletedAt === undefined;
+    }
+    const localTime = Date.parse(op.record.updated_at || '');
+    if (remote) {
+      const remoteTime = Date.parse(remote.updated_at || '');
+      return !(Number.isFinite(localTime) && Number.isFinite(remoteTime) && remoteTime >= localTime);
+    }
+    // A newer server tombstone supersedes a stale pending upsert.
+    if (deletedAt !== undefined && Number.isFinite(localTime) && localTime <= deletedAt) return false;
+    return true;
+  });
+
+  const records: Registration[] = [];
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+
+  // Preserve local records unless a newer/equal server tombstone proves they
+  // were deleted. When the same ID exists remotely, keep the newer version.
+  for (const local of state.records) {
+    const deletedAt = tombstonesById.get(local.id);
+    const localTime = Date.parse(local.updated_at || '');
+    if (deletedAt !== undefined && Number.isFinite(localTime) && localTime <= deletedAt) continue;
+
+    const remote = remoteById.get(local.id);
+    const remoteTime = remote ? Date.parse(remote.updated_at || '') : Number.NaN;
+    const chosen = remote && Number.isFinite(remoteTime) &&
+      (!Number.isFinite(localTime) || remoteTime >= localTime) ? remote : local;
+    const key = logicalKey(chosen.kind, chosen.registered_date);
+    if (seenIds.has(chosen.id) || seenKeys.has(key)) continue;
+    seenIds.add(chosen.id);
+    seenKeys.add(key);
+    records.push(chosen);
+  }
+
+  // Add cloud rows that do not conflict with a local ID or logical key.
+  for (const remote of remoteRecords) {
+    if (seenIds.has(remote.id)) continue;
+    const deletedAt = tombstonesById.get(remote.id);
+    const remoteTime = Date.parse(remote.updated_at || '');
+    if (deletedAt !== undefined && (!Number.isFinite(remoteTime) || remoteTime <= deletedAt)) continue;
+    const key = logicalKey(remote.kind, remote.registered_date);
+    if (seenKeys.has(key)) continue;
+    seenIds.add(remote.id);
+    seenKeys.add(key);
+    records.push(remote);
+  }
+
+  let rev = state.meta.rev;
+  const reconciledQueue = [...queue];
+  // Local-only records are retained and scheduled for upload, but remain
+  // paused for review. This function never creates delete operations.
+  for (const record of records) {
+    if (
+      remoteById.has(record.id) ||
+      remoteLogicalKeys.has(logicalKey(record.kind, record.registered_date)) ||
+      reconciledQueue.some((op) => op.id === record.id)
+    ) continue;
+    rev += 1;
+    reconciledQueue.push({ id: record.id, type: 'upsert', record, rev });
+  }
+
+  reconciledQueue.sort((left, right) => left.rev - right.rev);
+  return {
+    ...state,
+    records,
+    queue: reconciledQueue,
+    meta: {
+      ...state.meta,
+      rev,
+      remoteRevision: Math.max(0, Math.trunc(remoteRevision)),
+      queueReviewRequired: reconciledQueue.length > 0,
+      lastSyncAt: new Date().toISOString(),
+      lastError: null,
+    },
+  };
+}
+
+/**
  * Merge the remote sheet snapshot into local state.
  * - Local pending operations win until they are pushed.
  * - Newer updated_at wins for the same id.

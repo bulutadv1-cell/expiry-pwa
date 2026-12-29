@@ -42,6 +42,7 @@ import {
   loadState,
   mergeRemoteIntoState,
   purgeExpiredLocally,
+  reconcilePausedQueueWithSnapshot,
   saveState,
   saveRecoveredState,
 } from './lib/storage';
@@ -118,6 +119,7 @@ export default function App() {
   const [listControls, setListControls] = useState<ListControls>(DEFAULT_LIST_CONTROLS);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [queueReviewExpanded, setQueueReviewExpanded] = useState(true);
+  const [queueExportedForReview, setQueueExportedForReview] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(
     null,
   );
@@ -182,6 +184,14 @@ export default function App() {
 
   const performSync = useCallback(async (pull: boolean, announce = false): Promise<void> => {
     if (!stateRef.current.settings.sheetUrl.trim()) return;
+    const current = stateRef.current;
+    const queueNeedsReview = current.meta.queueReviewRequired
+      || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0);
+    // Safe Mode is a hard stop: do not push, pull, or merge cloud changes.
+    if (queueNeedsReview) {
+      if (announce) setNotice({ tone: 'info', text: 'Sync is locked while pending operations await review. Export the queue first; no cloud data has been merged or changed.' });
+      return;
+    }
     if (syncingRef.current) {
       rerunRef.current = true;
       rerunPullRef.current = rerunPullRef.current || pull;
@@ -302,10 +312,14 @@ export default function App() {
     if (hasCorruptStorageBackup()) return;
     refreshToday();
 
-    // A legacy queue must be reviewed before any automatic registration/deletion
-    // can add more operations or change records that may later be replayed.
+    // Safe Mode blocks every automatic mutation and every cloud pull/merge.
     const queueNeedsReview = stateRef.current.meta.queueReviewRequired
       || ((stateRef.current.meta.remoteRevision || 0) <= 0 && stateRef.current.queue.length > 0);
+    if (queueNeedsReview) return;
+
+    // A trigger arriving during an in-flight sync must not mutate the queue
+    // or records. Ask the sync coordinator to coalesce the trigger instead.
+    if (syncingRef.current) return;
 
     // 2. Auto-register first (backfill), before expired purge.
     if (!queueNeedsReview && stateRef.current.settings.autoRegisterDue) {
@@ -515,6 +529,7 @@ export default function App() {
     if (validation) return validation;
 
     const current = stateRef.current;
+    if (syncingRef.current) return 'A sync is in progress. Wait until it finishes before changing records.';
     if (current.meta.queueReviewRequired || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0)) {
       return 'Pending operations are under review. Export and review the queue before making more record changes.';
     }
@@ -538,6 +553,10 @@ export default function App() {
 
   const handleDelete = useCallback((record: Registration) => {
     const current = stateRef.current;
+    if (syncingRef.current) {
+      setNotice({ tone: 'info', text: 'A sync is in progress. Wait until it finishes before deleting records.' });
+      return;
+    }
     if (current.meta.queueReviewRequired || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0)) {
       setNotice({ tone: 'info', text: 'Delete is paused while pending operations are under review.' });
       return;
@@ -553,6 +572,10 @@ export default function App() {
   }, [updateState]);
 
   const handleSaveSettings = useCallback((nextSettings: Settings) => {
+    if (syncingRef.current) {
+      setNotice({ tone: 'info', text: 'A sync is in progress. Wait until it finishes before changing settings.' });
+      return;
+    }
     updateState((prev) => applySettings(prev, nextSettings));
     const t = refreshToday();
     setSettingsOpen(false);
@@ -613,8 +636,57 @@ export default function App() {
     anchor.download = `expiry-pending-queue-${todayRef.current}.json`;
     anchor.click();
     URL.revokeObjectURL(url);
+    setQueueExportedForReview(true);
     setNotice({ tone: 'success', text: 'Pending queue backup exported. The queue remains unchanged and paused.' });
   }, []);
+
+  const handleReconcileQueue = useCallback(async () => {
+    const current = stateRef.current;
+    if (!current.settings.sheetUrl.trim()) {
+      setNotice({ tone: 'error', text: 'Connect the Google Sheets Apps Script URL before reconciling.' });
+      return;
+    }
+    if (!queueExportedForReview) {
+      setNotice({ tone: 'info', text: 'Export the pending queue JSON first. Reconciliation will not send any queued operation.' });
+      return;
+    }
+    if (!navigator.onLine) {
+      setNotice({ tone: 'error', text: 'You are offline. The queue remains unchanged and paused.' });
+      return;
+    }
+    if (syncingRef.current) return;
+
+    syncingRef.current = true;
+    setSyncing(true);
+    try {
+      const snapshot = await listRemote(current.settings.sheetUrl.trim(), current.settings.syncToken);
+      if (!Array.isArray(snapshot.records) || !Array.isArray(snapshot.tombstones)) {
+        throw new Error('The cloud snapshot was incomplete. No local data or queue was changed.');
+      }
+      const latest = stateRef.current;
+      if (snapshot.records.length === 0 && latest.records.length > 0) {
+        throw new Error('Google Sheets returned zero registrations while this device has local records. Reconciliation was cancelled; nothing changed.');
+      }
+      const reconciled = reconcilePausedQueueWithSnapshot(
+        latest,
+        snapshot.records,
+        snapshot.tombstones,
+        snapshot.revision,
+      );
+      updateState(() => reconciled);
+      setQueueExportedForReview(false);
+      if (reconciled.queue.length === 0) {
+        setNotice({ tone: 'success', text: 'Read-only reconciliation complete. Every pending operation was already reflected in Google Sheets. Nothing was uploaded or deleted.' });
+      } else {
+        setNotice({ tone: 'info', text: `Read-only reconciliation complete. ${reconciled.queue.length} unresolved operations remain paused. Nothing was uploaded or deleted.` });
+      }
+    } catch (error) {
+      setNotice({ tone: 'error', text: `Reconciliation failed: ${error instanceof Error ? error.message : String(error)}. The existing queue was preserved.` });
+    } finally {
+      syncingRef.current = false;
+      setSyncing(false);
+    }
+  }, [queueExportedForReview, updateState]);
 
   const handleExport = useCallback(() => {
     const payload = JSON.stringify({ format: 'expiry-pwa-export', version: 1, exported_at: new Date().toISOString(), records: stateRef.current.records }, null, 2);
@@ -633,12 +705,17 @@ export default function App() {
     event.target.value = '';
     if (!file) return;
     const current = stateRef.current;
+    if (syncingRef.current) {
+      setNotice({ tone: 'info', text: 'A sync is in progress. Wait until it finishes before importing records.' });
+      return;
+    }
     if (current.meta.queueReviewRequired || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0)) {
       setNotice({ tone: 'info', text: 'Import is paused while pending operations are under review. Export the queue before making record changes.' });
       return;
     }
     try {
       const parsed: unknown = JSON.parse(await file.text());
+      if (syncingRef.current) throw new Error('A sync started while the file was being read. Import was cancelled without changing records.');
       const rawRecords = Array.isArray(parsed) ? parsed : parsed && typeof parsed === 'object' && Array.isArray((parsed as { records?: unknown[] }).records) ? (parsed as { records: unknown[] }).records : null;
       if (!rawRecords) throw new Error('The JSON file must contain a records array.');
       const mode = window.prompt('Import mode: type REPLACE to replace all current records, or MERGE to add records that do not already exist (kind + date).');
@@ -765,15 +842,20 @@ export default function App() {
           </div>
         </section>
 
-        {pendingCount > 0 && (
+        {(pendingCount > 0 || state.meta.queueReviewRequired) && (
           <section className="panel" aria-labelledby="queue-review-title" style={{ marginBottom: 20 }}>
             <div className="panel__head">
               <div>
                 <span className="eyebrow">SAFE MODE · READ ONLY</span>
                 <h2 id="queue-review-title" className="panel__title">Pending queue review</h2>
-                <p className="field__hint">{pendingCount} older operations are preserved on this device. Sync, add, delete and import are paused to prevent accidental cloud overwrites.</p>
+                <p className="field__hint">{pendingCount} pending operations are preserved on this device. Automatic changes and cloud writes are paused.</p>
               </div>
-              <button type="button" className="btn btn--primary" onClick={handleExportQueue} disabled={pendingCount === 0}>Export queue JSON</button>
+              <div className="panel__actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn--ghost" onClick={handleExportQueue} disabled={syncing}>Export queue JSON</button>
+                <button type="button" className="btn btn--primary" onClick={() => void handleReconcileQueue()} disabled={!queueExportedForReview || syncing || !online || !sheetUrl}>
+                  {syncing ? 'Checking cloud…' : 'Reconcile read-only'}
+                </button>
+              </div>
             </div>
             <details open={queueReviewExpanded} onToggle={(event) => setQueueReviewExpanded(event.currentTarget.open)}>
               <summary className="field__label" style={{ cursor: 'pointer', padding: '10px 0' }}>View {pendingCount} pending operations</summary>
@@ -787,7 +869,7 @@ export default function App() {
                 {pendingCount === 0 && <div className="sync-board__row"><span>No pending operations</span><strong>Queue is empty</strong></div>}
               </div>
             </details>
-            <p className="field__hint">Export only creates a backup file; it does not send, approve, delete or modify any operation. Keep this device open and do not sync until the queue has been reviewed.</p>
+            <p className="field__hint">First export the queue. Reconcile read-only then fetches a full cloud snapshot and removes only operations already confirmed by the server (for example, a delete with a matching tombstone and no remaining row). Unresolved operations stay paused. This action never uploads or deletes cloud records.</p>
           </section>
         )}
 
