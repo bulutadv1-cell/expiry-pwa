@@ -455,8 +455,15 @@ function normalizeRecord_(raw) {
   if (!isValidIsoDate_(registeredDate)) {
     throw new Error('registered_date must be a valid YYYY-MM-DD date.');
   }
-  if (kind === 'NWOG' && weekdayUtc_(registeredDate) !== 0) {
+  var registrationWeekday = weekdayUtc_(registeredDate);
+  if (kind === 'NWOG' && registrationWeekday !== 0) {
     throw new Error('NWOG registered_date must be a Sunday.');
+  }
+  if (kind === 'NDOG' && (registrationWeekday < 1 || registrationWeekday > 4)) {
+    throw new Error('NDOG registered_date must be Monday through Thursday.');
+  }
+  if ((kind === '1ST P.FVG' || kind === 'RTH/ORG') && (registrationWeekday < 1 || registrationWeekday > 5)) {
+    throw new Error(kind + ' registered_date must be a weekday (Monday through Friday).');
   }
 
   var ndogExpiration = optionalDate_(raw.ndog_expiration, 'ndog_expiration');
