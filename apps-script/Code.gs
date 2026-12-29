@@ -335,15 +335,29 @@ function rewriteSheet_(sheet, records) {
 
 function applyUpsert_(records, raw) {
   var record = normalizeRecord_(raw);
+  var collisions = [];
 
-  for (var i = records.length - 1; i >= 0; i -= 1) {
+  for (var i = 0; i < records.length; i += 1) {
     var existing = records[i];
     var sameId = existing.id === record.id;
     var sameKey =
       existing.kind === record.kind && existing.registered_date === record.registered_date;
-    if (sameId || sameKey) records.splice(i, 1);
+    if (sameId || sameKey) collisions.push(i);
   }
 
+  // Last Write Wins: an older edit cannot replace a newer row merely because
+  // its network request arrived later. An exact timestamp tie favors incoming.
+  var incomingTime = Date.parse(record.updated_at || '');
+  for (var c = 0; c < collisions.length; c += 1) {
+    var currentTime = Date.parse(records[collisions[c]].updated_at || '');
+    if (Number.isFinite(currentTime) && (!Number.isFinite(incomingTime) || currentTime > incomingTime)) {
+      return 0;
+    }
+  }
+
+  for (var j = collisions.length - 1; j >= 0; j -= 1) {
+    records.splice(collisions[j], 1);
+  }
   records.push(record);
   return 1;
 }
