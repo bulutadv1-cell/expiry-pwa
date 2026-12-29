@@ -203,9 +203,9 @@ export function buildDisplayName(kind: Kind, registeredDate: ISODate): string {
 export function singleExpirationFor(
   kind: Exclude<Kind, 'NWOG'>,
   registeredDate: ISODate,
-  rthOrgTradingDays: number = RTH_ORG_DEFAULT_TRADING_DAYS,
-  ndogTradingDays?: number,
-  pfvgTradingDays?: number,
+  _rthOrgTradingDays: number = RTH_ORG_DEFAULT_TRADING_DAYS,
+  _ndogTradingDays?: number,
+  _pfvgTradingDays?: number,
 ): ISODate {
   if (kind === 'NDOG') {
     return addTradingDaysAfter(registeredDate, NDOG_TRADING_DAYS_DEFAULT);
@@ -245,12 +245,12 @@ export function newId(): string {
 export function createRegistration(
   kind: Kind,
   registeredDate: ISODate,
-  rthOrgTradingDays: number = RTH_ORG_DEFAULT_TRADING_DAYS,
+  _rthOrgTradingDays: number = RTH_ORG_DEFAULT_TRADING_DAYS,
   id: string = newId(),
   updatedAt: string = new Date().toISOString(),
-  ndogTradingDays?: number,
-  pfvgTradingDays?: number,
-  nwogWeeks: [number, number, number] = NWOG_WEEKS_DEFAULT,
+  _ndogTradingDays?: number,
+  _pfvgTradingDays?: number,
+  _nwogWeeks: [number, number, number] = NWOG_WEEKS_DEFAULT,
 ): Registration {
   const base: Registration = {
     id,
