@@ -111,6 +111,7 @@ export default function App() {
 
   const [listControls, setListControls] = useState<ListControls>(DEFAULT_LIST_CONTROLS);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [queueReviewExpanded, setQueueReviewExpanded] = useState(true);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(
     null,
   );
@@ -451,6 +452,7 @@ export default function App() {
 
   const sheetUrl = state.settings.sheetUrl.trim();
   const pendingCount = state.queue.length;
+  const queueReviewActive = state.meta.queueReviewRequired || ((state.meta.remoteRevision || 0) <= 0 && pendingCount > 0);
 
   type BadgeTone = 'local' | 'ok' | 'pending' | 'busy' | 'offline' | 'error';
   let badge: { tone: BadgeTone; label: string; detail: string };
@@ -500,6 +502,9 @@ export default function App() {
     if (validation) return validation;
 
     const current = stateRef.current;
+    if (current.meta.queueReviewRequired || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0)) {
+      return 'Pending operations are under review. Export and review the queue before making more record changes.';
+    }
     const key = logicalKey(kind, registeredDate);
     if (current.records.some((record) => logicalKey(record.kind, record.registered_date) === key)) {
       return `${kind} for ${shortDateWithYear(registeredDate)} is already registered.`;
@@ -519,6 +524,11 @@ export default function App() {
   }, [refreshToday, updateState]);
 
   const handleDelete = useCallback((record: Registration) => {
+    const current = stateRef.current;
+    if (current.meta.queueReviewRequired || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0)) {
+      setNotice({ tone: 'info', text: 'Delete is paused while pending operations are under review.' });
+      return;
+    }
     updateState((prev) => {
       const without = { ...prev, records: prev.records.filter((item) => item.id !== record.id) };
       return enqueueDelete(without, record.id);
@@ -563,13 +573,35 @@ export default function App() {
       setNotice({ tone: 'error', text: 'You are offline. Pending changes will sync when the connection returns.' });
       return;
     }
-    if (stateRef.current.meta.queueReviewRequired) {
-      const count = stateRef.current.queue.length;
-      if (!window.confirm(`This device has ${count} older pending operations. Syncing will apply them to Google Sheets and may overwrite newer cloud data. Continue only after reviewing the records and exporting a backup. Proceed?`)) return;
-      updateState((prev) => ({ ...prev, meta: { ...prev.meta, queueReviewRequired: false } }));
+    const current = stateRef.current;
+    if (current.meta.queueReviewRequired || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0)) {
+      setSettingsOpen(false);
+      setNotice({ tone: 'info', text: 'Sync is locked while older pending operations await review. Export the queue first; no pending operation has been sent.' });
+      return;
     }
     void handleStartupTriggers(true);
-  }, [handleStartupTriggers, updateState]);
+  }, [handleStartupTriggers]);
+
+  const handleExportQueue = useCallback(() => {
+    const current = stateRef.current;
+    const payload = JSON.stringify({
+      format: 'expiry-pwa-pending-queue',
+      version: 1,
+      exported_at: new Date().toISOString(),
+      queue_review_required: current.meta.queueReviewRequired,
+      remote_revision: current.meta.remoteRevision,
+      pending_count: current.queue.length,
+      operations: current.queue,
+    }, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `expiry-pending-queue-${todayRef.current}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setNotice({ tone: 'success', text: 'Pending queue backup exported. The queue remains unchanged and paused.' });
+  }, []);
 
   const handleExport = useCallback(() => {
     const payload = JSON.stringify({ format: 'expiry-pwa-export', version: 1, exported_at: new Date().toISOString(), records: stateRef.current.records }, null, 2);
@@ -587,6 +619,11 @@ export default function App() {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    const current = stateRef.current;
+    if (current.meta.queueReviewRequired || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0)) {
+      setNotice({ tone: 'info', text: 'Import is paused while pending operations are under review. Export the queue before making record changes.' });
+      return;
+    }
     try {
       const parsed: unknown = JSON.parse(await file.text());
       const rawRecords = Array.isArray(parsed) ? parsed : parsed && typeof parsed === 'object' && Array.isArray((parsed as { records?: unknown[] }).records) ? (parsed as { records: unknown[] }).records : null;
@@ -714,6 +751,32 @@ export default function App() {
             <span className="hero__tz">America/New_York</span>
           </div>
         </section>
+
+        {queueReviewActive && (
+          <section className="panel" aria-labelledby="queue-review-title" style={{ marginBottom: 20 }}>
+            <div className="panel__head">
+              <div>
+                <span className="eyebrow">SAFE MODE · READ ONLY</span>
+                <h2 id="queue-review-title" className="panel__title">Pending queue review</h2>
+                <p className="field__hint">{pendingCount} older operations are preserved on this device. Sync, add, delete and import are paused to prevent accidental cloud overwrites.</p>
+              </div>
+              <button type="button" className="btn btn--primary" onClick={handleExportQueue} disabled={pendingCount === 0}>Export queue JSON</button>
+            </div>
+            <details open={queueReviewExpanded} onToggle={(event) => setQueueReviewExpanded(event.currentTarget.open)}>
+              <summary className="field__label" style={{ cursor: 'pointer', padding: '10px 0' }}>View {pendingCount} pending operations</summary>
+              <div className="sync-board">
+                {state.queue.map((op) => (
+                  <div className="sync-board__row" key={`${op.id}-${op.rev}`}>
+                    <span>{op.type === 'upsert' ? 'UPSERT' : 'DELETE'} · rev {op.rev}</span>
+                    <strong>{op.type === 'upsert' ? `${op.record.display_name} · ${op.record.registered_date}` : `Record ID: ${op.id}`}</strong>
+                  </div>
+                ))}
+                {pendingCount === 0 && <div className="sync-board__row"><span>No pending operations</span><strong>Queue is empty</strong></div>}
+              </div>
+            </details>
+            <p className="field__hint">Export only creates a backup file; it does not send, approve, delete or modify any operation. Keep this device open and do not sync until the queue has been reviewed.</p>
+          </section>
+        )}
 
         <section className="stats" aria-label="Status summary">
           <StatTile label="ACTIVE" value={counts.active} hint="More than 1 trading day left" />
