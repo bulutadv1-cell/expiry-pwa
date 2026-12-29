@@ -626,14 +626,19 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     expect(records.map((row) => row.id).sort()).toEqual(['c', 'd']);
     expect(records.find((row) => row.id === 'c').display_name).toBe('1ST P.FVG UPDATED');
 
-    // Delete + upsert for the same id in one batch: the upsert wins at the end.
+    // A delete tombstone blocks an older upsert for the same id in the same batch.
     expect(
       app.post({
         action: 'sync',
         deletes: ['d'],
-        upserts: [{ ...newRth, display_name: 'RTH/ORG RE-ADDED' }],
+        upserts: [{ ...newRth, display_name: 'RTH/ORG STALE RE-ADD' }],
       }),
-    ).toEqual({ ok: true, upserts: 1, deletes: 1 });
+    ).toEqual({ ok: true, upserts: 0, deletes: 1 });
+    records = list();
+    expect(records.some((row) => row.id === 'd')).toBe(false);
+
+    // An intentional recreation with a newer timestamp clears the tombstone.
+    expect(app.post({ action: 'upsert', record: { ...newRth, updated_at: '2099-01-01T00:00:00.000Z', display_name: 'RTH/ORG RE-ADDED' } })).toMatchObject({ ok: true, upserts: 1 });
     records = list();
     expect(records.find((row) => row.id === 'd').display_name).toBe('RTH/ORG RE-ADDED');
 
