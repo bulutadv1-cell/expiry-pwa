@@ -452,7 +452,6 @@ export default function App() {
 
   const sheetUrl = state.settings.sheetUrl.trim();
   const pendingCount = state.queue.length;
-  const queueReviewActive = state.meta.queueReviewRequired || ((state.meta.remoteRevision || 0) <= 0 && pendingCount > 0);
 
   type BadgeTone = 'local' | 'ok' | 'pending' | 'busy' | 'offline' | 'error';
   let badge: { tone: BadgeTone; label: string; detail: string };
@@ -752,7 +751,7 @@ export default function App() {
           </div>
         </section>
 
-        {queueReviewActive && (
+        {pendingCount > 0 && (
           <section className="panel" aria-labelledby="queue-review-title" style={{ marginBottom: 20 }}>
             <div className="panel__head">
               <div>
