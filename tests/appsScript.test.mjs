@@ -659,6 +659,24 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     expect(app.env.lockReleases).toBe(app.env.lockWaits);
   });
 
+  it('enforces canonical expiry dates and weekday registration rules server-side', () => {
+    const app = createHarness();
+    const ndog = makeRecord({ id: 'canonical-ndog', ndog_expiration: '2099-01-01' });
+    expect(app.post({ action: 'upsert', record: ndog })).toMatchObject({ ok: true, upserts: 1 });
+    expect(app.post({ action: 'list' }).records[0].ndog_expiration).toBe('2026-08-25');
+
+    const pfvg = makeRecord({ id: 'canonical-pfvg', kind: '1ST P.FVG', ndog_expiration: '2099-01-01' });
+    expect(app.post({ action: 'upsert', record: pfvg })).toMatchObject({ ok: true, upserts: 1 });
+    expect(app.post({ action: 'list' }).records.find(row => row.id === 'canonical-pfvg').ndog_expiration).toBe('2026-08-20');
+
+    const badFridayNdog = app.post({ action: 'upsert', record: makeRecord({ id: 'bad-friday', registered_date: '2026-08-21' }) });
+    expect(badFridayNdog.ok).toBe(false);
+    const badWeekendRth = app.post({ action: 'upsert', record: makeRecord({ id: 'bad-weekend', kind: 'RTH/ORG', registered_date: '2026-08-22' }) });
+    expect(badWeekendRth.ok).toBe(false);
+    // A weekday US holiday is still accepted because weekday rules ignore market holidays.
+    expect(app.post({ action: 'upsert', record: makeRecord({ id: 'holiday-ndog', registered_date: '2026-01-19' }) }).ok).toBe(true);
+  });
+
   it('retains deletion tombstones and rejects stale offline upserts', () => {
     const app = createHarness();
     const oldRecord = makeRecord({ id: 'offline-old', updated_at: '2026-08-18T12:00:00.000Z' });
