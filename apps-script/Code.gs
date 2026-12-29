@@ -64,6 +64,8 @@ function doGet() {
 }
 
 function doPost(e) {
+  // Reset request-local memoization in case Apps Script reuses a warm runtime.
+  TOMBSTONE_INDEX_CACHE_ = null;
   try {
     var payload = parsePayload_(e);
     authorize_(payload);
@@ -80,21 +82,29 @@ function doPost(e) {
     var rebuildDashboardAfterUnlock = false;
     try {
       var spreadsheet = getSpreadsheet_();
+      var changeSheet = getChangeSheet_(spreadsheet);
+
+      // Delta pulls are read-only after the initial change log bootstrap.
+      // Avoid loading every registration and tombstone for every routine pull.
+      if (action === 'changes') {
+        var sinceRevision = Number(payload.sinceRevision);
+        if (!Number.isFinite(sinceRevision) || sinceRevision < 0) throw new Error('sinceRevision must be a non-negative number.');
+        if (changeSheet.getLastRow() <= 1) {
+          var bootstrapSheet = getSheet_(spreadsheet);
+          var bootstrapTombstones = getTombstoneSheet_(spreadsheet);
+          ensureChangeLogInitialized_(changeSheet, readRecords_(bootstrapSheet), readTombstones_(bootstrapTombstones));
+        }
+        return json_({ ok: true, changes: readChangesSince_(changeSheet, Math.floor(sinceRevision)), revision: currentRevision_(changeSheet) });
+      }
+
       var sheet = getSheet_(spreadsheet);
       var tombstoneSheet = getTombstoneSheet_(spreadsheet);
-      var changeSheet = getChangeSheet_(spreadsheet);
       var records = readRecords_(sheet);
       ensureChangeLogInitialized_(changeSheet, records, readTombstones_(tombstoneSheet));
 
       if (action === 'list') {
         return json_({ ok: true, records: records, tombstones: readTombstones_(tombstoneSheet), revision: currentRevision_(changeSheet) });
       }
-      if (action === 'changes') {
-        var sinceRevision = Number(payload.sinceRevision);
-        if (!Number.isFinite(sinceRevision) || sinceRevision < 0) throw new Error('sinceRevision must be a non-negative number.');
-        return json_({ ok: true, changes: readChangesSince_(changeSheet, Math.floor(sinceRevision)), revision: currentRevision_(changeSheet) });
-      }
-
       if (action === 'upsert') {
         if (!payload.record || typeof payload.record !== 'object') {
           throw new Error('Missing record object.');
@@ -405,8 +415,13 @@ function recordChangeDiff_(sheet, tombstoneSheet, before, after) {
   });
 }
 function readChangesSince_(sheet, sinceRevision) {
-  var last = sheet.getLastRow(); if (last < 2) return [];
-  var values = sheet.getRange(2, 1, last - 1, CHANGE_HEADERS.length).getValues(); var out = [];
+  var last = sheet.getLastRow();
+  // Revisions are contiguous and each append occupies the matching row (revision + 1).
+  // Read only the tail requested by this device instead of the entire history.
+  var firstRow = Math.max(2, Math.floor(sinceRevision) + 2);
+  if (last < firstRow) return [];
+  var values = sheet.getRange(firstRow, 1, last - firstRow + 1, CHANGE_HEADERS.length).getValues();
+  var out = [];
   for (var i = 0; i < values.length; i += 1) {
     var revision = Number(values[i][0]) || 0; if (revision <= sinceRevision) continue;
     var type = text_(values[i][1]); var id = text_(values[i][2]); var record = null;
@@ -450,31 +465,48 @@ function readTombstones_(sheet) {
   return out;
 }
 
+// Per-request index: avoids rereading the entire tombstone sheet for every upsert/delete.
+var TOMBSTONE_INDEX_CACHE_ = null;
+
 function findTombstone_(sheet, id) {
-  var last = sheet.getLastRow();
-  if (last < 2) return null;
-  var values = sheet.getRange(2, 1, last - 1, 2).getValues();
-  for (var i = 0; i < values.length; i += 1) {
-    if (text_(values[i][0]) === id) return { row: i + 2, id: id, deleted_at: timestampCell_(values[i][1]) };
+  if (!TOMBSTONE_INDEX_CACHE_) {
+    TOMBSTONE_INDEX_CACHE_ = {};
+    var last = sheet.getLastRow();
+    if (last >= 2) {
+      var values = sheet.getRange(2, 1, last - 1, 2).getValues();
+      for (var i = 0; i < values.length; i += 1) {
+        var rowId = text_(values[i][0]);
+        if (rowId) TOMBSTONE_INDEX_CACHE_[rowId] = { row: i + 2, id: rowId, deleted_at: timestampCell_(values[i][1]) };
+      }
+    }
   }
-  return null;
+  return TOMBSTONE_INDEX_CACHE_[id] || null;
 }
 
 function recordTombstone_(sheet, id, deletedAt) {
   if (!id) return;
   var existing = findTombstone_(sheet, id);
   if (existing) {
-    if (Date.parse(deletedAt) > Date.parse(existing.deleted_at || '')) sheet.getRange(existing.row, 2).setValue(deletedAt);
+    if (Date.parse(deletedAt) > Date.parse(existing.deleted_at || '')) {
+      sheet.getRange(existing.row, 2).setValue(deletedAt);
+      TOMBSTONE_INDEX_CACHE_[id] = { row: existing.row, id: id, deleted_at: deletedAt };
+    }
   } else {
-    var range = sheet.getRange(sheet.getLastRow() + 1, 1, 1, 2);
+    var newRow = sheet.getLastRow() + 1;
+    var range = sheet.getRange(newRow, 1, 1, 2);
     range.setNumberFormat('@');
     range.setValues([[id, deletedAt]]);
+    if (TOMBSTONE_INDEX_CACHE_) TOMBSTONE_INDEX_CACHE_[id] = { row: newRow, id: id, deleted_at: deletedAt };
   }
 }
 
 function removeTombstone_(sheet, id) {
   var existing = findTombstone_(sheet, id);
-  if (existing) sheet.deleteRow(existing.row);
+  if (existing) {
+    sheet.deleteRow(existing.row);
+    // Deleting a row shifts subsequent row numbers; rebuild lazily on next lookup.
+    TOMBSTONE_INDEX_CACHE_ = null;
+  }
 }
 
 // ---------------------------------------------------------------------------
