@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
 import { AddRegistration } from './components/AddRegistration';
 import {
   CloseIcon,
@@ -26,6 +27,7 @@ import {
   filterAndSortViews,
   logicalKey,
   validateRegistrationInput,
+  sanitizeRecord,
 } from './lib/expiry';
 import type { Kind, ListControls, Registration, Settings, StatusFilter } from './lib/expiry';
 import { applyRemote, listRemote } from './lib/sheets';
@@ -54,7 +56,7 @@ function pl(count: number, noun: string): string {
 function loadInitialState(): { state: AppState; initialPurgeCount: number } {
   const loaded = loadState();
   if (!loaded.settings.autoDeleteExpired) return { state: loaded, initialPurgeCount: 0 };
-  const t = todayISOInTimeZone(loaded.settings.timezone);
+  const t = todayISOInTimeZone('America/New_York');
   const purged = purgeExpiredLocally(loaded, t);
   if (purged.removed.length === 0) return { state: loaded, initialPurgeCount: 0 };
   saveState(purged.state);
@@ -88,7 +90,7 @@ export default function App() {
   const stateRef = useRef(state);
   const initialPurgeDoneRef = useRef(initialLoad.initialPurgeCount > 0);
 
-  const [today, setToday] = useState<ISODate>(() => todayISOInTimeZone(state.settings.timezone));
+  const [today, setToday] = useState<ISODate>(() => todayISOInTimeZone('America/New_York'));
   const todayRef = useRef(today);
 
   const [online, setOnline] = useState<boolean>(() =>
@@ -106,16 +108,17 @@ export default function App() {
     null,
   );
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const updateState = useCallback((updater: (prev: AppState) => AppState) => {
     const next = updater(stateRef.current);
     stateRef.current = next;
     setState(next);
-    saveState(next);
+    if (!saveState(next)) setNotice({ tone: 'error', text: 'Local storage write failed. Your latest changes are NOT saved on this device. Check browser storage and permissions.' });
   }, []);
 
   const refreshToday = useCallback((): ISODate => {
-    const nextToday = todayISOInTimeZone(stateRef.current.settings.timezone);
+    const nextToday = todayISOInTimeZone('America/New_York');
     if (nextToday !== todayRef.current) {
       todayRef.current = nextToday;
       setToday(nextToday);
@@ -382,7 +385,7 @@ export default function App() {
       tone: 'ok',
       label: 'SYNCED',
       detail: state.meta.lastSyncAt
-        ? formatDateTimeInTimeZone(state.meta.lastSyncAt, state.settings.timezone)
+        ? formatDateTimeInTimeZone(state.meta.lastSyncAt, 'America/New_York')
         : 'Connected',
     };
   }
@@ -461,6 +464,60 @@ export default function App() {
     void handleStartupTriggers(true);
   }, [handleStartupTriggers]);
 
+  const handleExport = useCallback(() => {
+    const payload = JSON.stringify({ format: 'expiry-pwa-export', version: 1, exported_at: new Date().toISOString(), records: stateRef.current.records }, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `expiry-pwa-${todayRef.current}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setNotice({ tone: 'success', text: 'Export file generated.' });
+  }, []);
+
+  const handleImportFile = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      const rawRecords = Array.isArray(parsed) ? parsed : parsed && typeof parsed === 'object' && Array.isArray((parsed as { records?: unknown[] }).records) ? (parsed as { records: unknown[] }).records : null;
+      if (!rawRecords) throw new Error('The JSON file must contain a records array.');
+      const mode = window.prompt('Import mode: type REPLACE to replace all current records, or MERGE to add records that do not already exist (kind + date).');
+      if (!mode) return;
+      const selectedMode = mode.trim().toUpperCase();
+      if (selectedMode !== 'REPLACE' && selectedMode !== 'MERGE') throw new Error('Import cancelled. Enter REPLACE or MERGE.');
+      const imported: Registration[] = [];
+      const seenKeys = new Set<string>();
+      const seenIds = new Set<string>();
+      for (const raw of rawRecords) {
+        const record = sanitizeRecord(raw);
+        if (!record) continue;
+        const key = logicalKey(record.kind, record.registered_date);
+        if (seenKeys.has(key) || seenIds.has(record.id)) continue;
+        seenKeys.add(key); seenIds.add(record.id); imported.push(record);
+      }
+      if (rawRecords.length > 0 && imported.length === 0) throw new Error('No valid unique registrations were found in the file.');
+      let added = 0, skipped = 0;
+      updateState(prev => {
+        let next = prev;
+        let records = selectedMode === 'REPLACE' ? [] as Registration[] : [...prev.records];
+        if (selectedMode === 'REPLACE') for (const oldRecord of prev.records) next = enqueueDelete(next, oldRecord.id);
+        for (const record of imported) {
+          const key = logicalKey(record.kind, record.registered_date);
+          if (records.some(item => logicalKey(item.kind, item.registered_date) === key || item.id === record.id)) { skipped += 1; continue; }
+          records = [record, ...records]; next = enqueueUpsert(next, record); added += 1;
+        }
+        return { ...next, records };
+      });
+      setNotice({ tone: 'success', text: `${selectedMode} import complete: ${added} added, ${skipped} duplicates skipped.` });
+      if (stateRef.current.settings.sheetUrl.trim() && navigator.onLine) void performSyncRef.current(false);
+    } catch (error) {
+      setNotice({ tone: 'error', text: `Import failed: ${error instanceof Error ? error.message : String(error)}` });
+    }
+  }, [updateState]);
+
   const handleInstall = useCallback(async () => {
     if (!installPrompt) return;
     await installPrompt.prompt();
@@ -514,6 +571,9 @@ export default function App() {
                 <DownloadIcon width={15} height={15} /> Install
               </button>
             )}
+            <button type="button" className="btn btn--ghost" onClick={handleExport}>Export</button>
+            <button type="button" className="btn btn--ghost" onClick={() => importInputRef.current?.click()}>Import</button>
+            <input ref={importInputRef} type="file" accept="application/json,.json" hidden onChange={handleImportFile} />
             <button type="button" className="btn btn--ghost" onClick={() => setSettingsOpen(true)}>
               <SettingsIcon width={15} height={15} /> Settings
             </button>
@@ -530,13 +590,13 @@ export default function App() {
             </h1>
             <p className="hero__text">
               Track NDOG, NWOG, 1ST P.FVG and RTH/ORG expiry windows on a local-first desk.
-              Today is <strong>{longDate(today)}</strong> in {state.settings.timezone}.
+              Today is <strong>{longDate(today)}</strong> in America/New_York.
             </p>
           </div>
           <div className="hero__today">
             <span className="eyebrow">TODAY</span>
             <span className="hero__date">{shortDateWithYear(today)}</span>
-            <span className="hero__tz">{state.settings.timezone}</span>
+            <span className="hero__tz">America/New_York</span>
           </div>
         </section>
 
