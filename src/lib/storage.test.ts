@@ -118,7 +118,7 @@ describe('paused queue reconciliation', () => {
   it('preserves unresolved local-only records as paused upserts and never queues deletes', () => {
     const local = createRegistration('NDOG', '2026-08-18', 5, 'local-only', '2026-08-18T00:00:00.000Z');
     const state = { ...createDefaultState(), records: [local], meta: { ...createDefaultState().meta, queueReviewRequired: true } };
-    const result = reconcilePausedQueueWithSnapshot(state, [], [], 44);
+    const result = reconcilePausedQueueWithSnapshot({ ...state, queue: [], legacyQueue: [] }, [], [], 44);
     expect(result.records.map((item) => item.id)).toContain('local-only');
     expect(result.legacyQueue).toEqual([{ id: 'local-only', type: 'upsert', record: local, rev: 1 }]);
     expect(result.meta.queueReviewRequired).toBe(true);
@@ -135,7 +135,7 @@ describe('paused queue reconciliation', () => {
       45,
     );
     expect(result.records.map((item) => item.id)).toEqual(['local']);
-    expect(result.queue).toHaveLength(0);
+    expect(result.legacyQueue).toHaveLength(0);
   });
 });
 
