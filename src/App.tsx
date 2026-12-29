@@ -42,7 +42,6 @@ import {
   loadState,
   mergeRemoteIntoState,
   purgeExpiredLocally,
-  reconcilePausedQueueWithSnapshot,
   saveState,
   saveRecoveredState,
 } from './lib/storage';
@@ -100,8 +99,6 @@ export default function App() {
 
   const [listControls, setListControls] = useState<ListControls>(DEFAULT_LIST_CONTROLS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [queueReviewExpanded, setQueueReviewExpanded] = useState(true);
-  const [queueExportedForReview, setQueueExportedForReview] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(
     null,
   );
@@ -390,7 +387,6 @@ export default function App() {
 
   const sheetUrl = state.settings.sheetUrl.trim();
   const pendingCount = state.queue.length;
-  const legacyPendingCount = state.legacyQueue.length;
 
   type BadgeTone = 'local' | 'ok' | 'pending' | 'busy' | 'offline' | 'error';
   let badge: { tone: BadgeTone; label: string; detail: string };
@@ -500,76 +496,6 @@ export default function App() {
     }
     void handleStartupTriggers(true);
   }, [handleStartupTriggers]);
-
-  const handleExportQueue = useCallback(() => {
-    const current = stateRef.current;
-    const payload = JSON.stringify({
-      format: 'expiry-pwa-pending-queue',
-      version: 1,
-      exported_at: new Date().toISOString(),
-      queue_review_required: current.legacyQueue.length > 0,
-      remote_revision: current.meta.remoteRevision,
-      pending_count: current.legacyQueue.length,
-      operations: current.legacyQueue,
-    }, null, 2);
-    const blob = new Blob([payload], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `expiry-pending-queue-${todayRef.current}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    setQueueExportedForReview(true);
-    setNotice({ tone: 'success', text: 'Pending queue backup exported. The queue remains unchanged and paused.' });
-  }, []);
-
-  const handleReconcileQueue = useCallback(async () => {
-    const current = stateRef.current;
-    if (!current.settings.sheetUrl.trim()) {
-      setNotice({ tone: 'error', text: 'Connect the Google Sheets Apps Script URL before reconciling.' });
-      return;
-    }
-    if (!queueExportedForReview) {
-      setNotice({ tone: 'info', text: 'Export the pending queue JSON first. Reconciliation will not send any queued operation.' });
-      return;
-    }
-    if (!navigator.onLine) {
-      setNotice({ tone: 'error', text: 'You are offline. The queue remains unchanged and paused.' });
-      return;
-    }
-    if (syncingRef.current) return;
-
-    syncingRef.current = true;
-    setSyncing(true);
-    try {
-      const snapshot = await listRemote(current.settings.sheetUrl.trim(), current.settings.syncToken);
-      if (!Array.isArray(snapshot.records) || !Array.isArray(snapshot.tombstones)) {
-        throw new Error('The cloud snapshot was incomplete. No local data or queue was changed.');
-      }
-      const latest = stateRef.current;
-      if (snapshot.records.length === 0 && latest.records.length > 0) {
-        throw new Error('Google Sheets returned zero registrations while this device has local records. Reconciliation was cancelled; nothing changed.');
-      }
-      const reconciled = reconcilePausedQueueWithSnapshot(
-        latest,
-        snapshot.records,
-        snapshot.tombstones,
-        snapshot.revision,
-      );
-      updateState(() => reconciled);
-      setQueueExportedForReview(false);
-      if (reconciled.legacyQueue.length === 0) {
-        setNotice({ tone: 'success', text: 'Read-only reconciliation complete. Every pending operation was already reflected in Google Sheets. Nothing was uploaded or deleted.' });
-      } else {
-        setNotice({ tone: 'info', text: `Read-only reconciliation complete. ${reconciled.legacyQueue.length} unresolved operations remain paused. Nothing was uploaded or deleted.` });
-      }
-    } catch (error) {
-      setNotice({ tone: 'error', text: `Reconciliation failed: ${error instanceof Error ? error.message : String(error)}. The existing queue was preserved.` });
-    } finally {
-      syncingRef.current = false;
-      setSyncing(false);
-    }
-  }, [queueExportedForReview, updateState]);
 
   const handleExport = useCallback(() => {
     const payload = JSON.stringify({ format: 'expiry-pwa-export', version: 1, exported_at: new Date().toISOString(), records: stateRef.current.records }, null, 2);
@@ -719,37 +645,6 @@ export default function App() {
             <span className="hero__tz">America/New_York</span>
           </div>
         </section>
-
-        {legacyPendingCount > 0 && (
-          <section className="panel" aria-labelledby="queue-review-title" style={{ marginBottom: 20 }}>
-            <div className="panel__head">
-              <div>
-                <span className="eyebrow">SAFE MODE · READ ONLY</span>
-                <h2 id="queue-review-title" className="panel__title">Pending queue review</h2>
-                <p className="field__hint">{legacyPendingCount} older operations are preserved separately and will never be replayed automatically. New changes sync independently.</p>
-              </div>
-              <div className="panel__actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn--ghost" onClick={handleExportQueue} disabled={syncing}>Export queue JSON</button>
-                <button type="button" className="btn btn--primary" onClick={() => void handleReconcileQueue()} disabled={!queueExportedForReview || syncing || !online || !sheetUrl}>
-                  {syncing ? 'Checking cloud…' : 'Reconcile read-only'}
-                </button>
-              </div>
-            </div>
-            <details open={queueReviewExpanded} onToggle={(event) => setQueueReviewExpanded(event.currentTarget.open)}>
-              <summary className="field__label" style={{ cursor: 'pointer', padding: '10px 0' }}>View {legacyPendingCount} preserved operations</summary>
-              <div className="sync-board">
-                {state.legacyQueue.map((op) => (
-                  <div className="sync-board__row" key={`${op.id}-${op.rev}`}>
-                    <span>{op.type === 'upsert' ? 'UPSERT' : 'DELETE'} · rev {op.rev}</span>
-                    <strong>{op.type === 'upsert' ? `${op.record.display_name} · ${op.record.registered_date}` : `Record ID: ${op.id}`}</strong>
-                  </div>
-                ))}
-                {legacyPendingCount === 0 && <div className="sync-board__row"><span>No legacy operations</span><strong>Nothing quarantined</strong></div>}
-              </div>
-            </details>
-            <p className="field__hint">First export the queue. Reconcile read-only then fetches a full cloud snapshot and removes only operations already confirmed by the server (for example, a delete with a matching tombstone and no remaining row). Unresolved operations stay paused. This action never uploads or deletes cloud records.</p>
-          </section>
-        )}
 
         <section className="stats" aria-label="Status summary">
           <StatTile label="ACTIVE" value={counts.active} hint="More than 1 trading day left" />
