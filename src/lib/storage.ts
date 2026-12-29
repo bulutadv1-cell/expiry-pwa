@@ -11,6 +11,7 @@ import type { Registration, Settings } from './expiry';
 export type UpsertOp = { id: string; type: 'upsert'; record: Registration; rev: number };
 export type DeleteOp = { id: string; type: 'delete'; rev: number };
 export type QueueOp = UpsertOp | DeleteOp;
+export interface DeletionTombstone { id: string; deleted_at: string; }
 
 export interface SyncMeta {
   rev: number;
@@ -230,6 +231,7 @@ export function mergeRemoteIntoState(
   state: AppState,
   remoteRaw: unknown[],
   today: ISODate,
+  tombstones: DeletionTombstone[] = [],
 ): AppState {
   const autoDelete = state.settings.autoDeleteExpired;
 
@@ -256,6 +258,23 @@ export function mergeRemoteIntoState(
     records = records.filter((record) => record.id !== id);
   };
 
+  // Server deletion tombstones prevent stale offline devices from resurrecting records.
+  for (const tombstone of tombstones) {
+    const deletedAt = Date.parse(tombstone.deleted_at || '');
+    if (!tombstone.id || !Number.isFinite(deletedAt)) continue;
+    const local = records.find((record) => record.id === tombstone.id);
+    const pending = queue.find((op) => op.id === tombstone.id);
+    const candidateTime = local ? Date.parse(local.updated_at || '') :
+      pending?.type === 'upsert' ? Date.parse(pending.record.updated_at || '') : Number.NaN;
+    if (!Number.isFinite(candidateTime) || candidateTime <= deletedAt) {
+      removeLocal(tombstone.id);
+      queue = queue.filter((op) => op.id !== tombstone.id);
+    } else if (local && !hasOp(tombstone.id, 'upsert')) {
+      // A genuinely newer edit is allowed to recreate the record.
+      upsertOp(local);
+    }
+  }
+
   const remoteRecords: Registration[] = [];
   const seenRemoteIds = new Set<string>();
   for (const raw of remoteRaw) {
@@ -266,6 +285,8 @@ export function mergeRemoteIntoState(
   }
 
   for (const remote of remoteRecords) {
+    const remoteTombstone = tombstones.find((item) => item.id === remote.id);
+    if (remoteTombstone && Date.parse(remote.updated_at || '') <= Date.parse(remoteTombstone.deleted_at || '')) continue;
     // A local delete is already queued for this id.
     if (hasOp(remote.id, 'delete')) continue;
 
