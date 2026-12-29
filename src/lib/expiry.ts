@@ -271,7 +271,7 @@ export function createRegistration(
 
   return {
     ...base,
-    ndog_expiration: singleExpirationFor(kind, registeredDate, rthOrgTradingDays, ndogTradingDays, pfvgTradingDays),
+    ndog_expiration: singleExpirationFor(kind, registeredDate),
   };
 }
 
