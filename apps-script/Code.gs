@@ -384,7 +384,9 @@ function recordTombstone_(sheet, id, deletedAt) {
   if (existing) {
     if (Date.parse(deletedAt) > Date.parse(existing.deleted_at || '')) sheet.getRange(existing.row, 2).setValue(deletedAt);
   } else {
-    sheet.getRange(sheet.getLastRow() + 1, 1, 1, 2).setNumberFormat('@').setValues([[id, deletedAt]]);
+    var range = sheet.getRange(sheet.getLastRow() + 1, 1, 1, 2);
+    range.setNumberFormat('@');
+    range.setValues([[id, deletedAt]]);
   }
 }
 
