@@ -408,8 +408,9 @@ function applyUpsert_(records, raw, tombstoneSheet) {
   var tombstone = findTombstone_(tombstoneSheet, record.id);
   if (tombstone) {
     var deletedAt = Date.parse(tombstone.deleted_at || '');
-    var incomingAt = Date.parse(record.updated_at || '');
-    if (Number.isFinite(deletedAt) && (!Number.isFinite(incomingAt) || incomingAt <= deletedAt)) return 0;
+    // Do not let a legacy or malformed client omit updated_at to bypass a permanent deletion.
+    var incomingAt = Date.parse(text_(raw.updated_at));
+    if (!Number.isFinite(deletedAt) || !Number.isFinite(incomingAt) || incomingAt <= deletedAt) return 0;
   }
   var collisions = [];
 
