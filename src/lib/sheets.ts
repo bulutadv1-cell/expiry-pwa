@@ -1,10 +1,10 @@
 import type { Registration } from './expiry';
 import type { DeletionTombstone } from './storage';
 
-export interface ApplyResult {
-  upserts: number;
-  deletes: number;
-}
+export interface ApplyResult { upserts: number; deletes: number; revision: number; }
+export interface RemoteChange { revision: number; type: 'upsert' | 'delete'; id: string; record: unknown | null; changed_at: string; }
+export interface RemoteSnapshot { records: unknown[]; tombstones: DeletionTombstone[]; revision: number; }
+export interface RemoteChanges { changes: RemoteChange[]; revision: number; }
 
 export function isHttpUrl(value: string): boolean {
   try {
@@ -54,12 +54,15 @@ async function callScript<T>(url: string, payload: Record<string, unknown>): Pro
   return data as T;
 }
 
-export async function listRemote(url: string, token: string): Promise<{ records: unknown[]; tombstones: DeletionTombstone[] }> {
-  const data = await callScript<{ records?: unknown; tombstones?: unknown }>(url, { action: 'list', token });
-  return {
-    records: Array.isArray(data.records) ? data.records : [],
-    tombstones: Array.isArray(data.tombstones) ? data.tombstones as DeletionTombstone[] : [],
-  };
+export async function listRemote(url: string, token: string): Promise<RemoteSnapshot> {
+  const data = await callScript<{ records?: unknown; tombstones?: unknown; revision?: unknown }>(url, { action: 'list', token });
+  return { records: Array.isArray(data.records) ? data.records : [], tombstones: Array.isArray(data.tombstones) ? data.tombstones as DeletionTombstone[] : [], revision: Number(data.revision) || 0 };
+}
+
+export async function listRemoteChanges(url: string, token: string, sinceRevision: number): Promise<RemoteChanges> {
+  const data = await callScript<{ changes?: unknown; revision?: unknown }>(url, { action: 'changes', token, sinceRevision });
+  const changes = Array.isArray(data.changes) ? data.changes as RemoteChange[] : [];
+  return { changes, revision: Number(data.revision) || sinceRevision };
 }
 
 export async function applyRemote(
@@ -68,7 +71,7 @@ export async function applyRemote(
   upserts: Registration[],
   deletes: string[],
 ): Promise<ApplyResult> {
-  const data = await callScript<{ upserts?: unknown; deletes?: unknown }>(url, {
+  const data = await callScript<{ upserts?: unknown; deletes?: unknown; revision?: unknown }>(url, {
     action: 'sync',
     token,
     upserts,
@@ -77,5 +80,6 @@ export async function applyRemote(
   return {
     upserts: Number(data.upserts) || 0,
     deletes: Number(data.deletes) || 0,
+    revision: Number(data.revision) || 0,
   };
 }
