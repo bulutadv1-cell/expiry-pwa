@@ -398,6 +398,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     const list = () => app.post({ action: 'list' }).records;
 
     expect(upsert(makeRecord({ id: 'r1' }))).toEqual({ ok: true, upserts: 1, deletes: 0 });
+    expect(app.env.dashboardClearsWhileLocked).toBe(0);
     expect(list()).toHaveLength(1);
     expect(list()[0]).toMatchObject({
       id: 'r1',
