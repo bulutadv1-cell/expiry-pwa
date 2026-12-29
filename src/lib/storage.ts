@@ -28,7 +28,22 @@ export interface AppState {
 
 const STORAGE_KEY = 'expiry-pwa:v1';
 const CORRUPT_BACKUP_KEY = 'expiry-pwa:v1.corrupt-backup';
+const RECOVERY_CONNECTION_KEY = 'expiry-pwa:recovery-connection';
 let corruptStoragePreserved = false;
+
+export interface RecoveryConnection { sheetUrl: string; syncToken: string; }
+
+/** Connection details are kept separately so a malformed main state can still attempt cloud recovery. */
+export function loadRecoveryConnection(): RecoveryConnection | null {
+  if (!storageAvailable()) return null;
+  try {
+    const raw = localStorage.getItem(RECOVERY_CONNECTION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RecoveryConnection>;
+    if (typeof parsed.sheetUrl !== 'string' || !/^https?:\\/\\//i.test(parsed.sheetUrl.trim())) return null;
+    return { sheetUrl: parsed.sheetUrl.trim(), syncToken: typeof parsed.syncToken === 'string' ? parsed.syncToken : '' };
+  } catch { return null; }
+}
 
 /** True when malformed original data is preserved and normal writes are blocked. */
 export function hasCorruptStorageBackup(): boolean {
@@ -38,6 +53,15 @@ export function hasCorruptStorageBackup(): boolean {
 /** Call only after the user explicitly chooses a full Replace import. The backup remains. */
 export function allowExplicitCorruptStorageReplacement(): void {
   corruptStoragePreserved = false;
+}
+
+/** Commit a cloud-recovered state only after a successful remote read; keep the corrupt backup untouched. */
+export function saveRecoveredState(state: AppState): boolean {
+  if (!corruptStoragePreserved) return saveState(state);
+  corruptStoragePreserved = false;
+  const saved = saveState(state);
+  if (!saved) corruptStoragePreserved = true;
+  return saved;
 }
 
 export function createDefaultState(): AppState {
@@ -151,6 +175,12 @@ export function saveState(state: AppState): boolean {
   if (!storageAvailable() || corruptStoragePreserved) return false;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    try {
+      localStorage.setItem(RECOVERY_CONNECTION_KEY, JSON.stringify({
+        sheetUrl: state.settings.sheetUrl.trim(),
+        syncToken: state.settings.syncToken.trim(),
+      }));
+    } catch { /* Main state is saved; retain the previous recovery connection if quota is tight. */ }
     return true;
   } catch {
     return false;
