@@ -48,7 +48,7 @@ var MONTHS_SHORT = [
   'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
   'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
 ];
-var LOCK_TIMEOUT_MS = 30000;
+var LOCK_TIMEOUT_MS = 10000;
 
 // ---------------------------------------------------------------------------
 // HTTP entry points
@@ -74,7 +74,10 @@ function doPost(e) {
     }
 
     var lock = LockService.getScriptLock();
-    lock.waitLock(LOCK_TIMEOUT_MS);
+    if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
+      throw new Error('Sync is busy because another request is still processing. Retry shortly.');
+    }
+    var rebuildDashboardAfterUnlock = false;
     try {
       var spreadsheet = getSpreadsheet_();
       var sheet = getSheet_(spreadsheet);
@@ -101,7 +104,7 @@ function doPost(e) {
         if (upserted) {
           rewriteSheet_(sheet, nextRecords);
           recordChangeDiff_(changeSheet, tombstoneSheet, records, nextRecords);
-          rebuildDashboardSafe_();
+          rebuildDashboardAfterUnlock = true;
         }
         return json_({ ok: true, upserts: upserted, deletes: 0 });
       }
@@ -119,7 +122,7 @@ function doPost(e) {
         if (removed > 0) {
           rewriteSheet_(sheet, kept);
           recordChangeDiff_(changeSheet, tombstoneSheet, records, kept);
-          rebuildDashboardSafe_();
+          rebuildDashboardAfterUnlock = true;
         } else {
           appendChange_(changeSheet, 'delete', targetId, null);
         }
@@ -177,6 +180,7 @@ function doPost(e) {
       return json_({ ok: true, upserts: upsertCount, deletes: deleteCount });
     } finally {
       lock.releaseLock();
+      if (rebuildDashboardAfterUnlock) rebuildDashboardSafe_();
     }
   } catch (error) {
     return json_({ ok: false, error: errorMessage_(error) });
