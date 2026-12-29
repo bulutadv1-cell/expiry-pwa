@@ -349,7 +349,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
 
     const open = createHarness();
     expect(open.get().tokenRequired).toBe(false);
-    expect(open.post({ action: 'list' })).toEqual({ ok: true, records: [], tombstones: [] });
+    expect(open.post({ action: 'list' })).toEqual({ ok: true, records: [], tombstones: [], revision: 0 });
   });
 
   it('returns JSON errors for bad requests and always releases the lock', () => {
