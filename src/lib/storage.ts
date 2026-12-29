@@ -266,10 +266,12 @@ export function reconcilePausedQueueWithSnapshot(
 ): AppState {
   const remoteRecords: Registration[] = [];
   const remoteById = new Map<string, Registration>();
+  const remoteLogicalKeys = new Set<string>();
   for (const raw of remoteRaw) {
     const record = sanitizeRecord(raw);
     if (!record || remoteById.has(record.id)) continue;
     remoteById.set(record.id, record);
+    remoteLogicalKeys.add(logicalKey(record.kind, record.registered_date));
     remoteRecords.push(record);
   }
 
@@ -339,7 +341,11 @@ export function reconcilePausedQueueWithSnapshot(
   // Local-only records are retained and scheduled for upload, but remain
   // paused for review. This function never creates delete operations.
   for (const record of records) {
-    if (remoteById.has(record.id) || reconciledQueue.some((op) => op.id === record.id)) continue;
+    if (
+      remoteById.has(record.id) ||
+      remoteLogicalKeys.has(logicalKey(record.kind, record.registered_date)) ||
+      reconciledQueue.some((op) => op.id === record.id)
+    ) continue;
     rev += 1;
     reconciledQueue.push({ id: record.id, type: 'upsert', record, rev });
   }
