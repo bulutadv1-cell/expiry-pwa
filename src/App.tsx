@@ -499,60 +499,6 @@ export default function App() {
         seenKeys.add(key); seenIds.add(record.id); imported.push(record);
       }
       if (rawRecords.length > 0 && imported.length === 0) throw new Error('No valid unique registrations were found in the file.');
-      let added = 0, skipped = 0;
-      updateState(prev => {
-        let next = prev;
-        let records = selectedMode === 'REPLACE' ? [] as Registration[] : [...prev.records];
-        if (selectedMode === 'REPLACE') for (const oldRecord of prev.records) next = enqueueDelete(next, oldRecord.id);
-        for (const record of imported) {
-          const key = logicalKey(record.kind, record.registered_date);
-          if (records.some(item => logicalKey(item.kind, item.registered_date) === key || item.id === record.id)) { skipped += 1; continue; }
-          records = [record, ...records]; next = enqueueUpsert(next, record); added += 1;
-        }
-        return { ...next, records };
-      });
-      setNotice({ tone: 'success', text: `${selectedMode} import complete: ${added} added, ${skipped} duplicates skipped.` });
-      if (stateRef.current.settings.sheetUrl.trim() && navigator.onLine) void performSyncRef.current(false);
-    } catch (error) {
-      setNotice({ tone: 'error', text: `Import failed: ${error instanceof Error ? error.message : String(error)}` });
-    }
-  }, [updateState]);
-
-  const handleExport = useCallback(() => {
-    const payload = JSON.stringify({ format: 'expiry-pwa-export', version: 1, exported_at: new Date().toISOString(), records: stateRef.current.records }, null, 2);
-    const blob = new Blob([payload], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `expiry-pwa-${todayRef.current}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    setNotice({ tone: 'success', text: 'Export file generated.' });
-  }, []);
-
-  const handleImportFile = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    try {
-      const parsed: unknown = JSON.parse(await file.text());
-      const rawRecords = Array.isArray(parsed) ? parsed : parsed && typeof parsed === 'object' && Array.isArray((parsed as { records?: unknown[] }).records) ? (parsed as { records: unknown[] }).records : null;
-      if (!rawRecords) throw new Error('The JSON file must contain a records array.');
-      const mode = window.prompt('Import mode: type REPLACE to replace all current records, or MERGE to add records that do not already exist (kind + date).');
-      if (!mode) return;
-      const selectedMode = mode.trim().toUpperCase();
-      if (selectedMode !== 'REPLACE' && selectedMode !== 'MERGE') throw new Error('Import cancelled. Enter REPLACE or MERGE.');
-      const imported: Registration[] = [];
-      const seenKeys = new Set<string>();
-      const seenIds = new Set<string>();
-      for (const raw of rawRecords) {
-        const record = sanitizeRecord(raw);
-        if (!record) continue;
-        const key = logicalKey(record.kind, record.registered_date);
-        if (seenKeys.has(key) || seenIds.has(record.id)) continue;
-        seenKeys.add(key); seenIds.add(record.id); imported.push(record);
-      }
-      if (rawRecords.length > 0 && imported.length === 0) throw new Error('No valid unique registrations were found in the file.');
       let added = 0;
       let skipped = 0;
       updateState(prev => {
