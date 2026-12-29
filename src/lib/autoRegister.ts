@@ -11,6 +11,7 @@ import {
 import {
   createRegistrationWithSettings,
   DEFAULT_SETTINGS,
+  evaluateRegistration,
   type Kind,
   type Registration,
   type Settings,
@@ -77,6 +78,14 @@ export function runAutoRegister(
       return;
     }
     const record = createRegistrationWithSettings(kind, date, settings);
+    // Backfill must never create a record whose complete expiry window has
+    // already passed. Otherwise auto-delete removes it immediately and the
+    // next startup recreates it, producing an upsert/delete loop.
+    if (evaluateRegistration(record, todayNY, settings).isExpired) {
+      skipped.push({ kind, date, reason: 'already expired' });
+      existingKeys.add(key);
+      return;
+    }
     existingKeys.add(key);
     next = enqueueUpsert({ ...next, records: [record, ...next.records] }, record);
     created.push(record);
