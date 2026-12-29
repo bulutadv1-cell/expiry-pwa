@@ -26,6 +26,18 @@ export interface AppState {
 }
 
 const STORAGE_KEY = 'expiry-pwa:v1';
+const CORRUPT_BACKUP_KEY = 'expiry-pwa:v1.corrupt-backup';
+let corruptStoragePreserved = false;
+
+/** True when malformed original data is preserved and normal writes are blocked. */
+export function hasCorruptStorageBackup(): boolean {
+  return corruptStoragePreserved;
+}
+
+/** Call only after the user explicitly chooses a full Replace import. The backup remains. */
+export function allowExplicitCorruptStorageReplacement(): void {
+  corruptStoragePreserved = false;
+}
 
 export function createDefaultState(): AppState {
   return {
@@ -46,11 +58,13 @@ function storageAvailable(): boolean {
 
 export function loadState(): AppState {
   if (!storageAvailable()) return createDefaultState();
+  let originalRaw: string | null = null;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
+    originalRaw = raw;
     if (!raw) return createDefaultState();
     const parsed = JSON.parse(raw) as Partial<AppState> | null;
-    if (!parsed || typeof parsed !== 'object') return createDefaultState();
+    if (!parsed || typeof parsed !== 'object') throw new Error('Stored state is not a valid object.');
 
     const settingsRaw = (parsed.settings ?? {}) as Partial<Settings>;
     const settings: Settings = {
@@ -124,12 +138,16 @@ export function loadState(): AppState {
 
     return { records, queue, settings, meta };
   } catch {
+    if (originalRaw !== null) {
+      corruptStoragePreserved = true;
+      try { localStorage.setItem(CORRUPT_BACKUP_KEY, originalRaw); } catch { /* Keep original key untouched even if backup storage is full. */ }
+    }
     return createDefaultState();
   }
 }
 
 export function saveState(state: AppState): boolean {
-  if (!storageAvailable()) return false;
+  if (!storageAvailable() || corruptStoragePreserved) return false;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     return true;
