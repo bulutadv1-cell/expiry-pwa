@@ -34,13 +34,16 @@ import { applyRemote, listRemote } from './lib/sheets';
 import {
   allowExplicitCorruptStorageReplacement,
   applySettings,
+  createDefaultState,
   enqueueDelete,
   enqueueUpsert,
   hasCorruptStorageBackup,
+  loadRecoveryConnection,
   loadState,
   mergeRemoteIntoState,
   purgeExpiredLocally,
   saveState,
+  saveRecoveredState,
 } from './lib/storage';
 import { runAutoRegister, type AutoRegisterResult } from './lib/autoRegister';
 import type { AppState } from './lib/storage';
@@ -91,6 +94,7 @@ export default function App() {
   const [state, setState] = useState<AppState>(initialLoad.state);
   const stateRef = useRef(state);
   const initialPurgeDoneRef = useRef(initialLoad.initialPurgeCount > 0);
+  const recoveryAttemptedRef = useRef(false);
 
   const [today, setToday] = useState<ISODate>(() => todayISOInTimeZone('America/New_York'));
   const todayRef = useRef(today);
@@ -248,6 +252,8 @@ export default function App() {
   //   3. auto-delete expired — if enabled
   //   4. sync with sheet — if configured and online
   const handleStartupTriggers = useCallback(async (announce = false): Promise<void> => {
+    // Do not mutate or sync the empty fallback state while corrupt local data is awaiting recovery.
+    if (hasCorruptStorageBackup()) return;
     refreshToday();
 
     // 2. Auto-register first (backfill), before expired purge.
@@ -284,6 +290,55 @@ export default function App() {
       void performSyncRef.current(true, announce);
     }
   }, [refreshToday, applyAutoDeleteLocal, updateState, initialLoad.initialPurgeCount]);
+
+  // If the main LocalStorage document is malformed, try a read-only cloud recovery
+  // using the separately persisted connection. The corrupt bytes remain in the backup.
+  useEffect(() => {
+    if (!hasCorruptStorageBackup() || recoveryAttemptedRef.current) return;
+    recoveryAttemptedRef.current = true;
+    let cancelled = false;
+    const connection = loadRecoveryConnection();
+    if (!connection) {
+      setNotice({ tone: 'error', text: 'Cloud recovery is unavailable because no separate Apps Script connection was saved. The original data is preserved; use a reviewed Replace import or restore the connection after recovery.' });
+      return () => { cancelled = true; };
+    }
+    void (async () => {
+      try {
+        const remote = await listRemote(connection.sheetUrl, connection.syncToken);
+        const records: Registration[] = [];
+        const ids = new Set<string>();
+        const keys = new Set<string>();
+        for (const raw of remote.records) {
+          const record = sanitizeRecord(raw);
+          if (!record) continue;
+          const key = logicalKey(record.kind, record.registered_date);
+          if (ids.has(record.id) || keys.has(key)) continue;
+          ids.add(record.id);
+          keys.add(key);
+          records.push(record);
+        }
+        if (cancelled) return;
+        if (records.length === 0) {
+          setNotice({ tone: 'error', text: 'Google Sheets was reached, but it returned no valid registrations. Your corrupt original is still preserved; no local data was replaced.' });
+          return;
+        }
+        const recovered = createDefaultState();
+        recovered.records = records;
+        recovered.settings.sheetUrl = connection.sheetUrl;
+        recovered.settings.syncToken = connection.syncToken;
+        recovered.meta.lastSyncAt = new Date().toISOString();
+        if (!saveRecoveredState(recovered)) throw new Error('Recovered records could not be saved to LocalStorage.');
+        stateRef.current = recovered;
+        setState(recovered);
+        setNotice({ tone: 'success', text: `Recovered ${records.length} registrations from Google Sheets. The original corrupt data remains in the recovery backup.` });
+        void handleStartupTriggers(false);
+      } catch (error) {
+        if (cancelled) return;
+        setNotice({ tone: 'error', text: `Cloud recovery failed: ${error instanceof Error ? error.message : String(error)}. The original corrupt data remains preserved.` });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [handleStartupTriggers]);
 
   // On open.
   useEffect(() => {
