@@ -103,7 +103,7 @@ function doPost(e) {
           recordChangeDiff_(changeSheet, tombstoneSheet, records, nextRecords);
           rebuildDashboardSafe_();
         }
-        return json_({ ok: true, upserts: upserted, deletes: 0, revision: currentRevision_(changeSheet) });
+        return json_({ ok: true, upserts: upserted, deletes: 0 });
       }
 
       if (action === 'delete') {
@@ -123,7 +123,7 @@ function doPost(e) {
         } else {
           appendChange_(changeSheet, 'delete', targetId, null);
         }
-        return json_({ ok: true, upserts: 0, deletes: removed, revision: currentRevision_(changeSheet) });
+        return json_({ ok: true, upserts: 0, deletes: removed });
       }
 
       // action === 'sync'
@@ -174,7 +174,7 @@ function doPost(e) {
         recordChangeDiff_(changeSheet, tombstoneSheet, records, working);
         rebuildDashboardSafe_();
       }
-      return json_({ ok: true, upserts: upsertCount, deletes: deleteCount, revision: currentRevision_(changeSheet) });
+      return json_({ ok: true, upserts: upsertCount, deletes: deleteCount });
     } finally {
       lock.releaseLock();
     }
