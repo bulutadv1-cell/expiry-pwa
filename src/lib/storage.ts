@@ -286,7 +286,12 @@ export function mergeRemoteIntoState(
 
   for (const remote of remoteRecords) {
     const remoteTombstone = tombstones.find((item) => item.id === remote.id);
-    if (remoteTombstone && Date.parse(remote.updated_at || '') <= Date.parse(remoteTombstone.deleted_at || '')) continue;
+    if (remoteTombstone) {
+      const remoteTime = Date.parse(remote.updated_at || '');
+      const deletedAt = Date.parse(remoteTombstone.deleted_at || '');
+      // Missing/invalid timestamps are never sufficient evidence to resurrect a deleted id.
+      if (!Number.isFinite(remoteTime) || !Number.isFinite(deletedAt) || remoteTime <= deletedAt) continue;
+    }
     // A local delete is already queued for this id.
     if (hasOp(remote.id, 'delete')) continue;
 
