@@ -269,8 +269,8 @@ export function mergeRemoteIntoState(
     if (!Number.isFinite(candidateTime) || candidateTime <= deletedAt) {
       removeLocal(tombstone.id);
       queue = queue.filter((op) => op.id !== tombstone.id);
-    } else if (local && !hasOp(tombstone.id, 'upsert')) {
-      // A genuinely newer edit is allowed to recreate the record.
+    } else if (local) {
+      // A genuinely newer edit is allowed to recreate the record and supersedes any queued delete.
       upsertOp(local);
     }
   }
