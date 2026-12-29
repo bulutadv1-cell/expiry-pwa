@@ -15,6 +15,7 @@ export interface DeletionTombstone { id: string; deleted_at: string; }
 
 export interface SyncMeta {
   rev: number;
+  remoteRevision: number;
   lastSyncAt: string | null;
   lastError: string | null;
 }
@@ -70,7 +71,7 @@ export function createDefaultState(): AppState {
     records: [],
     queue: [],
     settings: { ...DEFAULT_SETTINGS },
-    meta: { rev: 0, lastSyncAt: null, lastError: null },
+    meta: { rev: 0, remoteRevision: 0, lastSyncAt: null, lastError: null },
   };
 }
 
@@ -156,8 +157,10 @@ export function loadState(): AppState {
 
     const metaRaw = (parsed.meta ?? {}) as Partial<SyncMeta>;
     const metaRev = typeof metaRaw.rev === 'number' && Number.isFinite(metaRaw.rev) ? Math.trunc(metaRaw.rev) : 0;
+    const remoteRevision = typeof metaRaw.remoteRevision === 'number' && Number.isFinite(metaRaw.remoteRevision) ? Math.max(0, Math.trunc(metaRaw.remoteRevision)) : 0;
     const meta: SyncMeta = {
       rev: Math.max(metaRev, maxQueueRev),
+      remoteRevision,
       lastSyncAt: typeof metaRaw.lastSyncAt === 'string' ? metaRaw.lastSyncAt : null,
       lastError: typeof metaRaw.lastError === 'string' ? metaRaw.lastError : null,
     };
@@ -263,6 +266,7 @@ export function mergeRemoteIntoState(
   remoteRaw: unknown[],
   today: ISODate,
   tombstones: DeletionTombstone[] = [],
+  isSnapshot = true,
 ): AppState {
   const autoDelete = state.settings.autoDeleteExpired;
 
@@ -377,7 +381,7 @@ export function mergeRemoteIntoState(
 
   // Keep the sheet as a mirror: re-queue local records missing from the sheet.
   const remoteIds = new Set(remoteRecords.map((record) => record.id));
-  for (const local of records) {
+  if (isSnapshot) for (const local of records) {
     if (remoteIds.has(local.id)) continue;
     if (hasOp(local.id, 'delete')) continue;
     if (hasOp(local.id, 'upsert')) continue;
