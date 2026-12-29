@@ -84,7 +84,7 @@ function doPost(e) {
       ensureChangeLogInitialized_(changeSheet, records, readTombstones_(tombstoneSheet));
 
       if (action === 'list') {
-        return json_({ ok: true, records: records, tombstones: readTombstones_(tombstoneSheet), revision: currentRevision_(changeSheet) });
+        return json_({ ok: true, records: records, tombstones: readTombstones_(tombstoneSheet) });
       }
       if (action === 'changes') {
         var sinceRevision = Number(payload.sinceRevision);
