@@ -30,6 +30,8 @@ var DASHBOARD_SHEET_NAME = 'Dashboard';
 var LEGACY_EMPTY_SHEET_NAME = 'Sheet1';
 var TOMBSTONES_SHEET_NAME = 'deletion_tombstones';
 var TOMBSTONE_HEADERS = ['id', 'deleted_at'];
+var CHANGE_SHEET_NAME = 'sync_changes';
+var CHANGE_HEADERS = ['revision', 'type', 'id', 'record_json', 'changed_at'];
 var HEADERS = [
   'id',
   'kind',
@@ -56,7 +58,7 @@ function doGet() {
   return json_({
     ok: true,
     service: 'expiry-sheets',
-    actions: ['list', 'upsert', 'delete', 'sync'],
+    actions: ['list', 'changes', 'upsert', 'delete', 'sync'],
     tokenRequired: Boolean(getScriptProperty_('SYNC_TOKEN')),
   });
 }
@@ -67,8 +69,8 @@ function doPost(e) {
     authorize_(payload);
 
     var action = text_(payload.action);
-    if (['list', 'upsert', 'delete', 'sync'].indexOf(action) === -1) {
-      throw new Error('Unknown action. Use list, upsert, delete or sync.');
+    if (['list', 'changes', 'upsert', 'delete', 'sync'].indexOf(action) === -1) {
+      throw new Error('Unknown action. Use list, changes, upsert, delete or sync.');
     }
 
     var lock = LockService.getScriptLock();
@@ -77,10 +79,17 @@ function doPost(e) {
       var spreadsheet = getSpreadsheet_();
       var sheet = getSheet_(spreadsheet);
       var tombstoneSheet = getTombstoneSheet_(spreadsheet);
+      var changeSheet = getChangeSheet_(spreadsheet);
       var records = readRecords_(sheet);
+      ensureChangeLogInitialized_(changeSheet, records, readTombstones_(tombstoneSheet));
 
       if (action === 'list') {
-        return json_({ ok: true, records: records, tombstones: readTombstones_(tombstoneSheet) });
+        return json_({ ok: true, records: records, tombstones: readTombstones_(tombstoneSheet), revision: currentRevision_(changeSheet) });
+      }
+      if (action === 'changes') {
+        var sinceRevision = Number(payload.sinceRevision);
+        if (!Number.isFinite(sinceRevision) || sinceRevision < 0) throw new Error('sinceRevision must be a non-negative number.');
+        return json_({ ok: true, changes: readChangesSince_(changeSheet, Math.floor(sinceRevision)), revision: currentRevision_(changeSheet) });
       }
 
       if (action === 'upsert') {
@@ -89,8 +98,11 @@ function doPost(e) {
         }
         var nextRecords = records.slice();
         var upserted = applyUpsert_(nextRecords, payload.record, tombstoneSheet);
-        rewriteSheet_(sheet, nextRecords);
-        rebuildDashboardSafe_();
+        if (upserted) {
+          rewriteSheet_(sheet, nextRecords);
+          recordChangeDiff_(changeSheet, tombstoneSheet, records, nextRecords);
+          rebuildDashboardSafe_();
+        }
         return json_({ ok: true, upserts: upserted, deletes: 0 });
       }
 
@@ -106,7 +118,10 @@ function doPost(e) {
         }
         if (removed > 0) {
           rewriteSheet_(sheet, kept);
+          recordChangeDiff_(changeSheet, tombstoneSheet, records, kept);
           rebuildDashboardSafe_();
+        } else {
+          appendChange_(changeSheet, 'delete', targetId, null);
         }
         return json_({ ok: true, upserts: 0, deletes: removed });
       }
@@ -137,6 +152,11 @@ function doPost(e) {
         if (diff > 0) {
           deleteCount += diff;
           changed = true;
+        } else {
+          // Even an already-absent id needs a deletion event so other devices
+          // can discard stale offline copies instead of resurrecting them.
+          appendChange_(changeSheet, 'delete', deleteId, null);
+          changed = true;
         }
       }
 
@@ -151,6 +171,7 @@ function doPost(e) {
 
       if (changed) {
         rewriteSheet_(sheet, working);
+        recordChangeDiff_(changeSheet, tombstoneSheet, records, working);
         rebuildDashboardSafe_();
       }
       return json_({ ok: true, upserts: upsertCount, deletes: deleteCount });
@@ -336,6 +357,59 @@ function rewriteSheet_(sheet, records) {
   range.setValues(values);
   sheet.setFrozenRows(1);
   formatRegistrationsSheet_(sheet);
+}
+
+// Revisioned append-only log. The Apps Script lock serializes revision writes.
+function getChangeSheet_(ss) {
+  var sheet = ss.getSheetByName(CHANGE_SHEET_NAME);
+  if (!sheet) sheet = ss.insertSheet(CHANGE_SHEET_NAME);
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, CHANGE_HEADERS.length).setNumberFormat('@');
+    sheet.getRange(1, 1, 1, CHANGE_HEADERS.length).setValues([CHANGE_HEADERS]);
+    sheet.setFrozenRows(1);
+  } else {
+    var headers = sheet.getRange(1, 1, 1, CHANGE_HEADERS.length).getValues()[0];
+    for (var i = 0; i < CHANGE_HEADERS.length; i += 1) if (text_(headers[i]) !== CHANGE_HEADERS[i]) throw new Error('Unexpected sync change log headers.');
+  }
+  return sheet;
+}
+function currentRevision_(sheet) {
+  var last = sheet.getLastRow();
+  return last < 2 ? 0 : (Number(sheet.getRange(last, 1).getValues()[0][0]) || 0);
+}
+function appendChange_(sheet, type, id, record) {
+  var revision = currentRevision_(sheet) + 1;
+  var row = [revision, type, id, record ? JSON.stringify(record) : '', new Date().toISOString()];
+  var range = sheet.getRange(sheet.getLastRow() + 1, 1, 1, CHANGE_HEADERS.length);
+  range.setNumberFormat('@'); range.setValues([row]); return revision;
+}
+function ensureChangeLogInitialized_(sheet, records, tombstones) {
+  if (sheet.getLastRow() > 1) return;
+  for (var i = 0; i < records.length; i += 1) appendChange_(sheet, 'upsert', records[i].id, records[i]);
+  for (var j = 0; j < tombstones.length; j += 1) appendChange_(sheet, 'delete', tombstones[j].id, null);
+}
+function recordChangeDiff_(sheet, tombstoneSheet, before, after) {
+  var oldById = {}; var newById = {};
+  before.forEach(function (r) { oldById[r.id] = r; });
+  after.forEach(function (r) { newById[r.id] = r; });
+  var now = new Date().toISOString();
+  Object.keys(oldById).forEach(function (id) {
+    if (!newById[id]) { recordTombstone_(tombstoneSheet, id, now); appendChange_(sheet, 'delete', id, null); }
+  });
+  Object.keys(newById).forEach(function (id) {
+    if (!oldById[id] || JSON.stringify(oldById[id]) !== JSON.stringify(newById[id])) appendChange_(sheet, 'upsert', id, newById[id]);
+  });
+}
+function readChangesSince_(sheet, sinceRevision) {
+  var last = sheet.getLastRow(); if (last < 2) return [];
+  var values = sheet.getRange(2, 1, last - 1, CHANGE_HEADERS.length).getValues(); var out = [];
+  for (var i = 0; i < values.length; i += 1) {
+    var revision = Number(values[i][0]) || 0; if (revision <= sinceRevision) continue;
+    var type = text_(values[i][1]); var id = text_(values[i][2]); var record = null;
+    if (type === 'upsert') { try { record = JSON.parse(text_(values[i][3])); } catch (error) { continue; } }
+    if (id && (type === 'delete' || (type === 'upsert' && record))) out.push({ revision: revision, type: type, id: id, record: record, changed_at: timestampCell_(values[i][4]) });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
