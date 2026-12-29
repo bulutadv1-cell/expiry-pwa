@@ -44,6 +44,17 @@ describe('Last Write Wins merge', () => {
     expect(merged.queue.some((op) => op.id === 'deleted-id')).toBe(false);
   });
 
+  it('does not let a remote row with a missing timestamp bypass a tombstone', () => {
+    const merged = mergeRemoteIntoState(
+      createDefaultState(),
+      [{ id: 'deleted-id', kind: 'NDOG', registered_date: '2026-08-18', display_name: 'stale', updated_at: '' }],
+      '2026-08-20',
+      [{ id: 'deleted-id', deleted_at: '2026-08-19T00:00:00.000Z' }],
+    );
+    expect(merged.records).toHaveLength(0);
+    expect(merged.queue.some((op) => op.id === 'deleted-id')).toBe(false);
+  });
+
   it('allows a genuinely newer local edit to supersede a tombstone', () => {
     const newer = createRegistration('NDOG', '2026-08-18', 5, 'deleted-id', '2026-08-20T00:00:00.000Z');
     const merged = mergeRemoteIntoState(
