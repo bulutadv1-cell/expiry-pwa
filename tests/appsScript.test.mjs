@@ -677,6 +677,16 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     expect(app.post({ action: 'upsert', record: makeRecord({ id: 'holiday-ndog', registered_date: '2026-01-19' }) }).ok).toBe(true);
   });
 
+  it('rejects tombstoned upserts without a valid updated_at timestamp', () => {
+    const app = createHarness();
+    const record = makeRecord({ id: 'no-timestamp', updated_at: '2026-08-18T12:00:00.000Z' });
+    app.post({ action: 'upsert', record });
+    app.post({ action: 'delete', id: 'no-timestamp' });
+    expect(app.post({ action: 'upsert', record: { ...record, updated_at: '' } })).toMatchObject({ ok: true, upserts: 0 });
+    expect(app.post({ action: 'list' }).records).toHaveLength(0);
+    expect(app.post({ action: 'list' }).tombstones).toHaveLength(1);
+  });
+
   it('retains deletion tombstones and rejects stale offline upserts', () => {
     const app = createHarness();
     const oldRecord = makeRecord({ id: 'offline-old', updated_at: '2026-08-18T12:00:00.000Z' });
