@@ -1,19 +1,11 @@
-import { DEFAULT_TIMEZONE, isValidTimeZone } from './dates';
+import { DEFAULT_TIMEZONE } from './dates';
 import type { ISODate } from './dates';
 import {
   DEFAULT_SETTINGS,
   evaluateRegistration,
   logicalKey,
-  normalizeAutoRegisterLookback,
-  normalizeCutoff,
-  normalizeNdogDays,
-  normalizePfvgDays,
-  normalizeNwogWeeks,
-  normalizeRthDays,
   sanitizeRecord,
-  singleExpirationForSettings,
 } from './expiry';
-import { weeklyExpirationFromSunday } from './dates';
 import type { Registration, Settings } from './expiry';
 
 export type UpsertOp = { id: string; type: 'upsert'; record: Registration; rev: number };
@@ -61,38 +53,17 @@ export function loadState(): AppState {
     if (!parsed || typeof parsed !== 'object') return createDefaultState();
 
     const settingsRaw = (parsed.settings ?? {}) as Partial<Settings>;
-    let timezone =
-      typeof settingsRaw.timezone === 'string' && isValidTimeZone(settingsRaw.timezone)
-        ? settingsRaw.timezone
-        : DEFAULT_TIMEZONE;
-    // Migration: users who had the old default (Asia/Tehran) move to the new canonical default.
-    if (timezone === 'Asia/Tehran') timezone = 'America/New_York';
     const settings: Settings = {
-      timezone,
-      rthOrgTradingDays: normalizeRthDays(
-        Number(settingsRaw.rthOrgTradingDays ?? DEFAULT_SETTINGS.rthOrgTradingDays),
-      ),
-      ndogTradingDays: normalizeNdogDays(
-        Number(settingsRaw.ndogTradingDays ?? DEFAULT_SETTINGS.ndogTradingDays),
-      ),
-      pfvgTradingDays: normalizePfvgDays(
-        Number(settingsRaw.pfvgTradingDays ?? DEFAULT_SETTINGS.pfvgTradingDays),
-      ),
-      nwogWeeks: normalizeNwogWeeks(settingsRaw.nwogWeeks),
-      autoRegisterLookbackDays: normalizeAutoRegisterLookback(
-        Number(settingsRaw.autoRegisterLookbackDays ?? DEFAULT_SETTINGS.autoRegisterLookbackDays),
-      ),
-      nyGapCutoff: normalizeCutoff(
-        typeof settingsRaw.nyGapCutoff === 'string' ? settingsRaw.nyGapCutoff : DEFAULT_SETTINGS.nyGapCutoff,
-        DEFAULT_SETTINGS.nyGapCutoff,
-      ),
-      nySessionCutoff: normalizeCutoff(
-        typeof settingsRaw.nySessionCutoff === 'string' ? settingsRaw.nySessionCutoff : DEFAULT_SETTINGS.nySessionCutoff,
-        DEFAULT_SETTINGS.nySessionCutoff,
-      ),
-      autoRegisterDue: Boolean(
-        settingsRaw.autoRegisterDue ?? DEFAULT_SETTINGS.autoRegisterDue,
-      ),
+      ...DEFAULT_SETTINGS,
+      timezone: DEFAULT_TIMEZONE,
+      rthOrgTradingDays: 5,
+      ndogTradingDays: 5,
+      pfvgTradingDays: 3,
+      nwogWeeks: [5, 7, 8],
+      autoRegisterLookbackDays: 14,
+      nyGapCutoff: '18:00',
+      nySessionCutoff: '09:30',
+      autoRegisterDue: Boolean(settingsRaw.autoRegisterDue ?? DEFAULT_SETTINGS.autoRegisterDue),
       autoDeleteExpired: Boolean(settingsRaw.autoDeleteExpired ?? DEFAULT_SETTINGS.autoDeleteExpired),
       sheetUrl: typeof settingsRaw.sheetUrl === 'string' ? settingsRaw.sheetUrl.trim() : '',
       syncToken: typeof settingsRaw.syncToken === 'string' ? settingsRaw.syncToken.trim() : '',
@@ -103,7 +74,7 @@ export function loadState(): AppState {
     const seenKeys = new Set<string>();
     if (Array.isArray(parsed.records)) {
       for (const rawRecord of parsed.records) {
-        const record = sanitizeRecord(rawRecord, settings.rthOrgTradingDays);
+        const record = sanitizeRecord(rawRecord);
         if (!record) continue;
         const key = logicalKey(record.kind, record.registered_date);
         if (seenIds.has(record.id) || seenKeys.has(key)) continue;
@@ -127,7 +98,7 @@ export function loadState(): AppState {
       if (!id || rev <= 0) continue;
 
       if (candidate.type === 'upsert') {
-        const record = sanitizeRecord(candidate.record, settings.rthOrgTradingDays);
+        const record = sanitizeRecord(candidate.record);
         if (!record || record.id !== id) continue;
         const existing = queueById.get(id);
         if (!existing || rev > existing.rev) {
@@ -157,12 +128,13 @@ export function loadState(): AppState {
   }
 }
 
-export function saveState(state: AppState): void {
-  if (!storageAvailable()) return;
+export function saveState(state: AppState): boolean {
+  if (!storageAvailable()) return false;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
   } catch {
-    // Storage can be full or blocked (private mode); the app keeps working in memory.
+    return false;
   }
 }
 
@@ -192,8 +164,7 @@ export function purgeExpiredLocally(
   const expired: Registration[] = [];
   const kept: Registration[] = [];
   for (const record of state.records) {
-    // Use the user's actual settings so expiration rules match what they configured.
-    if (evaluateRegistration(record, today, state.settings).isExpired) expired.push(record);
+    if (evaluateRegistration(record, today, DEFAULT_SETTINGS).isExpired) expired.push(record);
     else kept.push(record);
   }
   if (expired.length === 0) return { state, removed: [] };
@@ -209,78 +180,22 @@ export function purgeExpiredLocally(
  */
 export function applySettings(state: AppState, nextSettings: Settings): AppState {
   const settings: Settings = {
-    ...nextSettings,
-    timezone: isValidTimeZone(nextSettings.timezone) ? nextSettings.timezone : DEFAULT_TIMEZONE,
-    rthOrgTradingDays: normalizeRthDays(nextSettings.rthOrgTradingDays),
-    ndogTradingDays: normalizeNdogDays(nextSettings.ndogTradingDays),
-    pfvgTradingDays: normalizePfvgDays(nextSettings.pfvgTradingDays),
-    nwogWeeks: normalizeNwogWeeks(nextSettings.nwogWeeks),
-    autoRegisterLookbackDays: normalizeAutoRegisterLookback(
-      nextSettings.autoRegisterLookbackDays,
-    ),
-    nyGapCutoff: normalizeCutoff(nextSettings.nyGapCutoff, DEFAULT_SETTINGS.nyGapCutoff),
-    nySessionCutoff: normalizeCutoff(
-      nextSettings.nySessionCutoff,
-      DEFAULT_SETTINGS.nySessionCutoff,
-    ),
+    ...DEFAULT_SETTINGS,
+    timezone: DEFAULT_TIMEZONE,
+    rthOrgTradingDays: 5,
+    ndogTradingDays: 5,
+    pfvgTradingDays: 3,
+    nwogWeeks: [5, 7, 8],
+    autoRegisterLookbackDays: 14,
+    nyGapCutoff: '18:00',
+    nySessionCutoff: '09:30',
     autoRegisterDue: Boolean(nextSettings.autoRegisterDue),
     autoDeleteExpired: Boolean(nextSettings.autoDeleteExpired),
     sheetUrl: nextSettings.sheetUrl.trim(),
     syncToken: nextSettings.syncToken.trim(),
   };
 
-  let next: AppState = { ...state, settings };
-
-  const prev = state.settings;
-  const changed =
-    prev.rthOrgTradingDays !== settings.rthOrgTradingDays ||
-    prev.ndogTradingDays !== settings.ndogTradingDays ||
-    prev.pfvgTradingDays !== settings.pfvgTradingDays ||
-    JSON.stringify(prev.nwogWeeks) !== JSON.stringify(settings.nwogWeeks);
-
-  if (changed) {
-    const timestamp = new Date().toISOString();
-    const recalculated = state.records.map((record) => {
-      let newExpiration: ISODate | undefined;
-      let nwog5: ISODate | undefined;
-      let nwog7: ISODate | undefined;
-      let nwog8: ISODate | undefined;
-
-      if (record.kind === 'RTH/ORG') {
-        newExpiration = singleExpirationForSettings('RTH/ORG', record.registered_date, settings);
-      } else if (record.kind === 'NDOG') {
-        newExpiration = singleExpirationForSettings('NDOG', record.registered_date, settings);
-      } else if (record.kind === '1ST P.FVG') {
-        newExpiration = singleExpirationForSettings('1ST P.FVG', record.registered_date, settings);
-      } else if (record.kind === 'NWOG') {
-        const [w5, w7, w8] = settings.nwogWeeks;
-        nwog5 = weeklyExpirationFromSunday(record.registered_date, w5);
-        nwog7 = weeklyExpirationFromSunday(record.registered_date, w7);
-        nwog8 = weeklyExpirationFromSunday(record.registered_date, w8);
-      }
-
-      const same =
-        record.ndog_expiration === newExpiration &&
-        record.nwog_5_expiration === nwog5 &&
-        record.nwog_7_expiration === nwog7 &&
-        record.nwog_8_expiration === nwog8;
-      if (same) return record;
-      return {
-        ...record,
-        ndog_expiration: newExpiration,
-        nwog_5_expiration: nwog5,
-        nwog_7_expiration: nwog7,
-        nwog_8_expiration: nwog8,
-        updated_at: timestamp,
-      };
-    });
-    next = { ...next, records: recalculated };
-    recalculated.forEach((record, index) => {
-      if (record !== state.records[index]) next = enqueueUpsert(next, record);
-    });
-  }
-
-  return next;
+  return { ...state, settings };
 }
 
 /**
@@ -298,7 +213,6 @@ export function mergeRemoteIntoState(
   remoteRaw: unknown[],
   today: ISODate,
 ): AppState {
-  const rthDays = state.settings.rthOrgTradingDays;
   const autoDelete = state.settings.autoDeleteExpired;
 
   let records = [...state.records];
@@ -327,7 +241,7 @@ export function mergeRemoteIntoState(
   const remoteRecords: Registration[] = [];
   const seenRemoteIds = new Set<string>();
   for (const raw of remoteRaw) {
-    const record = sanitizeRecord(raw, rthDays);
+    const record = sanitizeRecord(raw);
     if (!record || seenRemoteIds.has(record.id)) continue;
     seenRemoteIds.add(record.id);
     remoteRecords.push(record);
@@ -338,7 +252,7 @@ export function mergeRemoteIntoState(
     if (hasOp(remote.id, 'delete')) continue;
 
     // Auto-delete expired rows that only exist in the sheet.
-    if (autoDelete && evaluateRegistration(remote, today).isExpired) {
+    if (autoDelete && evaluateRegistration(remote, today, DEFAULT_SETTINGS).isExpired) {
       deleteOp(remote.id);
       removeLocal(remote.id);
       continue;
@@ -351,7 +265,7 @@ export function mergeRemoteIntoState(
 
       const localTime = local.updated_at || '';
       const remoteTime = remote.updated_at || '';
-      if (remoteTime > localTime) {
+      if (remoteTime >= localTime && remoteTime !== '') {
         const key = logicalKey(remote.kind, remote.registered_date);
         const collides = records.some(
           (record) => record.id !== local.id && logicalKey(record.kind, record.registered_date) === key,
@@ -380,7 +294,7 @@ export function mergeRemoteIntoState(
   // Safety net: purge any expired local records when auto-delete is on.
   if (autoDelete) {
     for (const local of [...records]) {
-      if (!evaluateRegistration(local, today).isExpired) continue;
+      if (!evaluateRegistration(local, today, DEFAULT_SETTINGS).isExpired) continue;
       if (!hasOp(local.id, 'delete')) deleteOp(local.id);
       removeLocal(local.id);
     }
