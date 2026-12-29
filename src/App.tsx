@@ -32,9 +32,11 @@ import {
 import type { Kind, ListControls, Registration, Settings, StatusFilter } from './lib/expiry';
 import { applyRemote, listRemote } from './lib/sheets';
 import {
+  allowExplicitCorruptStorageReplacement,
   applySettings,
   enqueueDelete,
   enqueueUpsert,
+  hasCorruptStorageBackup,
   loadState,
   mergeRemoteIntoState,
   purgeExpiredLocally,
@@ -108,6 +110,12 @@ export default function App() {
     null,
   );
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    if (hasCorruptStorageBackup()) {
+      setNotice({ tone: 'error', text: 'Local data is malformed. The original data has been preserved in a recovery backup and automatic writes are blocked. Use a full Replace import only after reviewing your backup.' });
+    }
+  }, []);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const updateState = useCallback((updater: (prev: AppState) => AppState) => {
@@ -499,6 +507,7 @@ export default function App() {
         seenKeys.add(key); seenIds.add(record.id); imported.push(record);
       }
       if (rawRecords.length > 0 && imported.length === 0) throw new Error('No valid unique registrations were found in the file.');
+      if (selectedMode === 'REPLACE') allowExplicitCorruptStorageReplacement();
       let added = 0;
       let skipped = 0;
       updateState(prev => {
