@@ -74,4 +74,12 @@ describe('Last Write Wins merge', () => {
     expect(merged.records.map(row=>row.id)).toEqual(['local']);
     expect(merged.queue.some(op=>op.type==='delete'&&op.id==='remote-duplicate')).toBe(true);
   });
+  it('does not treat absent rows in a delta as missing from the full sheet', () => {
+    const local = createRegistration('NDOG', '2026-08-18', 5, 'local-only', '2026-08-18T00:00:00.000Z');
+    const state = { ...createDefaultState(), records: [local] };
+    const merged = mergeRemoteIntoState(state, [], '2026-08-20', [], false);
+    expect(merged.records.map((record) => record.id)).toEqual(['local-only']);
+    expect(merged.queue).toHaveLength(0);
+  });
+
 });
