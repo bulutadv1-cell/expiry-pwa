@@ -1,4 +1,5 @@
 import type { Registration } from './expiry';
+import type { DeletionTombstone } from './storage';
 
 export interface ApplyResult {
   upserts: number;
@@ -53,9 +54,12 @@ async function callScript<T>(url: string, payload: Record<string, unknown>): Pro
   return data as T;
 }
 
-export async function listRemote(url: string, token: string): Promise<unknown[]> {
-  const data = await callScript<{ records?: unknown }>(url, { action: 'list', token });
-  return Array.isArray(data.records) ? data.records : [];
+export async function listRemote(url: string, token: string): Promise<{ records: unknown[]; tombstones: DeletionTombstone[] }> {
+  const data = await callScript<{ records?: unknown; tombstones?: unknown }>(url, { action: 'list', token });
+  return {
+    records: Array.isArray(data.records) ? data.records : [],
+    tombstones: Array.isArray(data.tombstones) ? data.tombstones as DeletionTombstone[] : [],
+  };
 }
 
 export async function applyRemote(

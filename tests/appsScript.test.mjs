@@ -87,6 +87,7 @@ function createHarness({
           this.sheet.formats.set(`${this.row + r},${this.col + c}`, format);
         }
       }
+      return this;
     }
 
     clearContent() {
@@ -178,6 +179,10 @@ function createHarness({
 
     getLastColumn() {
       return this.data.reduce((max, row) => Math.max(max, row.length), 0);
+    }
+
+    deleteRow(row) {
+      this.data.splice(row - 1, 1);
     }
   }
 
@@ -331,7 +336,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     });
     expect(app.env.lockWaits).toBe(0);
 
-    expect(app.post({ action: 'list', token: 'secret' })).toEqual({ ok: true, records: [] });
+    expect(app.post({ action: 'list', token: 'secret' })).toEqual({ ok: true, records: [], tombstones: [] });
     expect(app.env.lockWaitMs).toEqual([30000]);
     expect(app.env.lockWaits).toBe(1);
     expect(app.env.lockReleases).toBe(1);
@@ -344,7 +349,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
 
     const open = createHarness();
     expect(open.get().tokenRequired).toBe(false);
-    expect(open.post({ action: 'list' })).toEqual({ ok: true, records: [] });
+    expect(open.post({ action: 'list' })).toEqual({ ok: true, records: [], tombstones: [] });
   });
 
   it('returns JSON errors for bad requests and always releases the lock', () => {
@@ -621,14 +626,19 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     expect(records.map((row) => row.id).sort()).toEqual(['c', 'd']);
     expect(records.find((row) => row.id === 'c').display_name).toBe('1ST P.FVG UPDATED');
 
-    // Delete + upsert for the same id in one batch: the upsert wins at the end.
+    // A delete tombstone blocks an older upsert for the same id in the same batch.
     expect(
       app.post({
         action: 'sync',
         deletes: ['d'],
-        upserts: [{ ...newRth, display_name: 'RTH/ORG RE-ADDED' }],
+        upserts: [{ ...newRth, display_name: 'RTH/ORG STALE RE-ADD' }],
       }),
-    ).toEqual({ ok: true, upserts: 1, deletes: 1 });
+    ).toEqual({ ok: true, upserts: 0, deletes: 1 });
+    records = list();
+    expect(records.some((row) => row.id === 'd')).toBe(false);
+
+    // An intentional recreation with a newer timestamp clears the tombstone.
+    expect(app.post({ action: 'upsert', record: { ...newRth, updated_at: '2099-01-01T00:00:00.000Z', display_name: 'RTH/ORG RE-ADDED' } })).toMatchObject({ ok: true, upserts: 1 });
     records = list();
     expect(records.find((row) => row.id === 'd').display_name).toBe('RTH/ORG RE-ADDED');
 
@@ -647,6 +657,55 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     });
     expect(app.env.lockHeld).toBe(false);
     expect(app.env.lockReleases).toBe(app.env.lockWaits);
+  });
+
+  it('enforces canonical expiry dates and weekday registration rules server-side', () => {
+    const app = createHarness();
+    const ndog = makeRecord({ id: 'canonical-ndog', ndog_expiration: '2099-01-01' });
+    expect(app.post({ action: 'upsert', record: ndog })).toMatchObject({ ok: true, upserts: 1 });
+    expect(app.post({ action: 'list' }).records[0].ndog_expiration).toBe('2026-08-25');
+
+    const pfvg = makeRecord({ id: 'canonical-pfvg', kind: '1ST P.FVG', ndog_expiration: '2099-01-01' });
+    expect(app.post({ action: 'upsert', record: pfvg })).toMatchObject({ ok: true, upserts: 1 });
+    expect(app.post({ action: 'list' }).records.find(row => row.id === 'canonical-pfvg').ndog_expiration).toBe('2026-08-20');
+
+    const badFridayNdog = app.post({ action: 'upsert', record: makeRecord({ id: 'bad-friday', registered_date: '2026-08-21' }) });
+    expect(badFridayNdog.ok).toBe(false);
+    const badWeekendRth = app.post({ action: 'upsert', record: makeRecord({ id: 'bad-weekend', kind: 'RTH/ORG', registered_date: '2026-08-22' }) });
+    expect(badWeekendRth.ok).toBe(false);
+    // A weekday US holiday is still accepted because weekday rules ignore market holidays.
+    expect(app.post({ action: 'upsert', record: makeRecord({ id: 'holiday-ndog', registered_date: '2026-01-19' }) }).ok).toBe(true);
+  });
+
+  it('rejects tombstoned upserts without a valid updated_at timestamp', () => {
+    const app = createHarness();
+    const record = makeRecord({ id: 'no-timestamp', updated_at: '2026-08-18T12:00:00.000Z' });
+    app.post({ action: 'upsert', record });
+    app.post({ action: 'delete', id: 'no-timestamp' });
+    expect(app.post({ action: 'upsert', record: { ...record, updated_at: '' } })).toMatchObject({ ok: true, upserts: 0 });
+    expect(app.post({ action: 'list' }).records).toHaveLength(0);
+    expect(app.post({ action: 'list' }).tombstones).toHaveLength(1);
+  });
+
+  it('retains deletion tombstones and rejects stale offline upserts', () => {
+    const app = createHarness();
+    const oldRecord = makeRecord({ id: 'offline-old', updated_at: '2026-08-18T12:00:00.000Z' });
+    expect(app.post({ action: 'upsert', record: oldRecord }).ok).toBe(true);
+    expect(app.post({ action: 'delete', id: 'offline-old' }).deletes).toBe(1);
+    const snapshot = app.post({ action: 'list' });
+    expect(snapshot.records).toHaveLength(0);
+    expect(snapshot.tombstones).toHaveLength(1);
+    expect(snapshot.tombstones[0].id).toBe('offline-old');
+
+    // An offline client with an older copy cannot recreate the deleted row.
+    expect(app.post({ action: 'upsert', record: oldRecord })).toMatchObject({ ok: true, upserts: 0 });
+    expect(app.post({ action: 'list' }).records).toHaveLength(0);
+
+    // An intentional, newer recreation clears the tombstone.
+    const newer = { ...oldRecord, updated_at: '2099-01-01T00:00:00.000Z', display_name: 'NEWER' };
+    expect(app.post({ action: 'upsert', record: newer })).toMatchObject({ ok: true, upserts: 1 });
+    expect(app.post({ action: 'list' }).tombstones).toHaveLength(0);
+    expect(app.post({ action: 'list' }).records[0].display_name).toBe('NEWER');
   });
 
   it('leaves the sheet untouched when any record in a sync batch is invalid', () => {
@@ -728,7 +787,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
 
   it('uses SHEET_ID for standalone scripts, otherwise the bound spreadsheet', () => {
     const standalone = createHarness({ sheetId: 'sheet-123', activeSheet: false });
-    expect(standalone.post({ action: 'list' })).toEqual({ ok: true, records: [] });
+    expect(standalone.post({ action: 'list' })).toEqual({ ok: true, records: [], tombstones: [] });
     expect(standalone.env.openByIdCalls).toEqual(['sheet-123']);
     expect(standalone.sheet().data[0]).toEqual(HEADERS);
 

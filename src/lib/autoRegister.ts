@@ -45,11 +45,11 @@ export function runAutoRegister(
   now: Date = new Date(),
 ): AutoRegisterResult {
   const todayNY = todayISOInNY(now);
-  const lookback = settings.autoRegisterLookbackDays;
+  const lookback = 14;
   const startDate = addDaysISO(todayNY, -lookback);
 
-  const gapCutoff = settings.nyGapCutoff;
-  const sessionCutoff = settings.nySessionCutoff;
+  const gapCutoff = '18:00';
+  const sessionCutoff = '09:30';
 
   // Effective "today" per cutoff: if after cutoff, today is eligible;
   // otherwise stop at yesterday.

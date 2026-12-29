@@ -103,7 +103,7 @@ describe('autoRegister backfill', () => {
     expect(skipped.some((s) => s.kind === 'NDOG' && s.date === '2026-12-28')).toBe(true);
   });
 
-  it('respects lookback window', () => {
+  it('uses the fixed 14-day lookback even when a legacy setting differs', () => {
     const now = new Date('2026-12-29T00:00:00Z');
     const { created } = resultOf(
       stateWith({ autoRegisterLookbackDays: 1 }),
@@ -111,7 +111,7 @@ describe('autoRegister backfill', () => {
       now,
     );
     const todayNY = todayISOInNY(now); // 2026-12-28 in NY
-    const start = addDaysISO(todayNY, -1); // 2026-12-27
+    const start = addDaysISO(todayNY, -14); // fixed 14-day lookback
     for (const r of created) {
       expect(r.registered_date >= start).toBe(true);
       expect(r.registered_date <= todayNY).toBe(true);

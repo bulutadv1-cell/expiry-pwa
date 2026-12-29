@@ -28,6 +28,8 @@
 var SHEET_NAME = 'registrations';
 var DASHBOARD_SHEET_NAME = 'Dashboard';
 var LEGACY_EMPTY_SHEET_NAME = 'Sheet1';
+var TOMBSTONES_SHEET_NAME = 'deletion_tombstones';
+var TOMBSTONE_HEADERS = ['id', 'deleted_at'];
 var HEADERS = [
   'id',
   'kind',
@@ -72,11 +74,13 @@ function doPost(e) {
     var lock = LockService.getScriptLock();
     lock.waitLock(LOCK_TIMEOUT_MS);
     try {
-      var sheet = getSheet_();
+      var spreadsheet = getSpreadsheet_();
+      var sheet = getSheet_(spreadsheet);
+      var tombstoneSheet = getTombstoneSheet_(spreadsheet);
       var records = readRecords_(sheet);
 
       if (action === 'list') {
-        return json_({ ok: true, records: records });
+        return json_({ ok: true, records: records, tombstones: readTombstones_(tombstoneSheet) });
       }
 
       if (action === 'upsert') {
@@ -84,7 +88,7 @@ function doPost(e) {
           throw new Error('Missing record object.');
         }
         var nextRecords = records.slice();
-        var upserted = applyUpsert_(nextRecords, payload.record);
+        var upserted = applyUpsert_(nextRecords, payload.record, tombstoneSheet);
         rewriteSheet_(sheet, nextRecords);
         rebuildDashboardSafe_();
         return json_({ ok: true, upserts: upserted, deletes: 0 });
@@ -93,6 +97,7 @@ function doPost(e) {
       if (action === 'delete') {
         var targetId = text_(payload.id);
         if (!targetId) throw new Error('Missing id.');
+        recordTombstone_(tombstoneSheet, targetId, new Date().toISOString());
         var kept = [];
         var removed = 0;
         for (var i = 0; i < records.length; i += 1) {
@@ -112,6 +117,9 @@ function doPost(e) {
       if (!Array.isArray(upsertsPayload)) throw new Error('"upserts" must be an array.');
       if (!Array.isArray(deletesPayload)) throw new Error('"deletes" must be an array.');
 
+      // Validate the entire batch before persisting any tombstone or row mutation.
+      for (var v = 0; v < upsertsPayload.length; v += 1) normalizeRecord_(upsertsPayload[v]);
+
       var working = records.slice();
       var deleteCount = 0;
       var changed = false;
@@ -120,6 +128,7 @@ function doPost(e) {
       for (var d = 0; d < deletesPayload.length; d += 1) {
         var deleteId = text_(deletesPayload[d]);
         if (!deleteId) continue;
+        recordTombstone_(tombstoneSheet, deleteId, new Date().toISOString());
         var before = working.length;
         working = working.filter(function (record) {
           return record.id !== deleteId;
@@ -136,7 +145,7 @@ function doPost(e) {
         if (!upsertsPayload[u] || typeof upsertsPayload[u] !== 'object') {
           throw new Error('Each upsert must be a record object.');
         }
-        upsertCount += applyUpsert_(working, upsertsPayload[u]);
+        upsertCount += applyUpsert_(working, upsertsPayload[u], tombstoneSheet);
         changed = true;
       }
 
@@ -222,8 +231,8 @@ function getSpreadsheet_() {
   return spreadsheet;
 }
 
-function getSheet_() {
-  var spreadsheet = getSpreadsheet_();
+function getSheet_(spreadsheet) {
+  spreadsheet = spreadsheet || getSpreadsheet_();
   var sheet = spreadsheet.getSheetByName(SHEET_NAME);
   if (!sheet) {
     sheet = spreadsheet.insertSheet(SHEET_NAME);
@@ -330,20 +339,103 @@ function rewriteSheet_(sheet, records) {
 }
 
 // ---------------------------------------------------------------------------
+// Permanent deletion tombstones — retained so stale offline clients cannot resurrect rows.
+// ---------------------------------------------------------------------------
+
+function getTombstoneSheet_(ss) {
+  ss = ss || getSpreadsheet_();
+  var sheet = ss.getSheetByName(TOMBSTONES_SHEET_NAME);
+  if (!sheet) sheet = ss.insertSheet(TOMBSTONES_SHEET_NAME);
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, TOMBSTONE_HEADERS.length).setNumberFormat('@');
+    sheet.getRange(1, 1, 1, TOMBSTONE_HEADERS.length).setValues([TOMBSTONE_HEADERS]);
+    sheet.setFrozenRows(1);
+  } else {
+    var headers = sheet.getRange(1, 1, 1, TOMBSTONE_HEADERS.length).getValues()[0];
+    for (var i = 0; i < TOMBSTONE_HEADERS.length; i += 1) {
+      if (text_(headers[i]) !== TOMBSTONE_HEADERS[i]) throw new Error('Unexpected deletion tombstone sheet headers.');
+    }
+  }
+  return sheet;
+}
+
+function readTombstones_(sheet) {
+  var last = sheet.getLastRow();
+  if (last < 2) return [];
+  var values = sheet.getRange(2, 1, last - 1, 2).getValues();
+  var out = [];
+  for (var i = 0; i < values.length; i += 1) {
+    var id = text_(values[i][0]);
+    var deletedAt = timestampCell_(values[i][1]);
+    if (id && deletedAt) out.push({ id: id, deleted_at: deletedAt });
+  }
+  return out;
+}
+
+function findTombstone_(sheet, id) {
+  var last = sheet.getLastRow();
+  if (last < 2) return null;
+  var values = sheet.getRange(2, 1, last - 1, 2).getValues();
+  for (var i = 0; i < values.length; i += 1) {
+    if (text_(values[i][0]) === id) return { row: i + 2, id: id, deleted_at: timestampCell_(values[i][1]) };
+  }
+  return null;
+}
+
+function recordTombstone_(sheet, id, deletedAt) {
+  if (!id) return;
+  var existing = findTombstone_(sheet, id);
+  if (existing) {
+    if (Date.parse(deletedAt) > Date.parse(existing.deleted_at || '')) sheet.getRange(existing.row, 2).setValue(deletedAt);
+  } else {
+    var range = sheet.getRange(sheet.getLastRow() + 1, 1, 1, 2);
+    range.setNumberFormat('@');
+    range.setValues([[id, deletedAt]]);
+  }
+}
+
+function removeTombstone_(sheet, id) {
+  var existing = findTombstone_(sheet, id);
+  if (existing) sheet.deleteRow(existing.row);
+}
+
+// ---------------------------------------------------------------------------
 // Record validation & mutations
 // ---------------------------------------------------------------------------
 
-function applyUpsert_(records, raw) {
+function applyUpsert_(records, raw, tombstoneSheet) {
   var record = normalizeRecord_(raw);
+  var tombstone = findTombstone_(tombstoneSheet, record.id);
+  if (tombstone) {
+    var deletedAt = Date.parse(tombstone.deleted_at || '');
+    // Do not let a legacy or malformed client omit updated_at to bypass a permanent deletion.
+    var incomingAt = Date.parse(text_(raw.updated_at));
+    if (!Number.isFinite(deletedAt) || !Number.isFinite(incomingAt) || incomingAt <= deletedAt) return 0;
+  }
+  var collisions = [];
 
-  for (var i = records.length - 1; i >= 0; i -= 1) {
+  for (var i = 0; i < records.length; i += 1) {
     var existing = records[i];
     var sameId = existing.id === record.id;
     var sameKey =
       existing.kind === record.kind && existing.registered_date === record.registered_date;
-    if (sameId || sameKey) records.splice(i, 1);
+    if (sameId || sameKey) collisions.push(i);
   }
 
+  // Last Write Wins: an older edit cannot replace a newer row merely because
+  // its network request arrived later. An exact timestamp tie favors incoming.
+  var incomingTime = Date.parse(record.updated_at || '');
+  for (var c = 0; c < collisions.length; c += 1) {
+    var currentTime = Date.parse(records[collisions[c]].updated_at || '');
+    if (Number.isFinite(currentTime) && (!Number.isFinite(incomingTime) || currentTime > incomingTime)) {
+      return 0;
+    }
+  }
+
+  if (tombstone) removeTombstone_(tombstoneSheet, record.id);
+  for (var j = collisions.length - 1; j >= 0; j -= 1) {
+    records.splice(collisions[j], 1);
+  }
   records.push(record);
   return 1;
 }
@@ -364,8 +456,15 @@ function normalizeRecord_(raw) {
   if (!isValidIsoDate_(registeredDate)) {
     throw new Error('registered_date must be a valid YYYY-MM-DD date.');
   }
-  if (kind === 'NWOG' && weekdayUtc_(registeredDate) !== 0) {
+  var registrationWeekday = weekdayUtc_(registeredDate);
+  if (kind === 'NWOG' && registrationWeekday !== 0) {
     throw new Error('NWOG registered_date must be a Sunday.');
+  }
+  if (kind === 'NDOG' && (registrationWeekday < 1 || registrationWeekday > 4)) {
+    throw new Error('NDOG registered_date must be Monday through Thursday.');
+  }
+  if ((kind === '1ST P.FVG' || kind === 'RTH/ORG') && (registrationWeekday < 1 || registrationWeekday > 5)) {
+    throw new Error(kind + ' registered_date must be a weekday (Monday through Friday).');
   }
 
   var ndogExpiration = optionalDate_(raw.ndog_expiration, 'ndog_expiration');
@@ -375,10 +474,15 @@ function normalizeRecord_(raw) {
 
   if (kind === 'NWOG') {
     ndogExpiration = '';
+    nwog5 = weeklyExpirationFromSunday_(registeredDate, 5);
+    nwog7 = weeklyExpirationFromSunday_(registeredDate, 7);
+    nwog8 = weeklyExpirationFromSunday_(registeredDate, 8);
   } else {
     nwog5 = '';
     nwog7 = '';
     nwog8 = '';
+    var tradingDays = kind === 'NDOG' ? 5 : kind === '1ST P.FVG' ? 2 : 4;
+    ndogExpiration = addTradingDays_(registeredDate, tradingDays);
   }
 
   var displayName = text_(raw.display_name) || kind + ' ' + shortDate_(registeredDate);
@@ -427,6 +531,25 @@ function isValidIsoDate_(value) {
 function weekdayUtc_(isoDate) {
   var parts = isoDate.split('-');
   return new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))).getUTCDay();
+}
+
+function addTradingDays_(isoDate, count) {
+  var parts = isoDate.split('-');
+  var date = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+  var added = 0;
+  while (added < count) {
+    date.setUTCDate(date.getUTCDate() + 1);
+    var day = date.getUTCDay();
+    if (day >= 1 && day <= 5) added += 1;
+  }
+  return date.getUTCFullYear() + '-' + pad2_(date.getUTCMonth() + 1) + '-' + pad2_(date.getUTCDate());
+}
+
+function weeklyExpirationFromSunday_(isoDate, weeks) {
+  var parts = isoDate.split('-');
+  var date = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+  date.setUTCDate(date.getUTCDate() + 5 + (weeks - 1) * 7);
+  return date.getUTCFullYear() + '-' + pad2_(date.getUTCMonth() + 1) + '-' + pad2_(date.getUTCDate());
 }
 
 function shortDate_(isoDate) {

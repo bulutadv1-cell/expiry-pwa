@@ -102,43 +102,14 @@ export function RegistrationCard({ view, rthOrgTradingDays, ndogTradingDays, pfv
 
       <div className="reg-card__footer">
         <span className="reg-card__rule">{ruleNote(record.kind, rthOrgTradingDays, ndogTradingDays, pfvgTradingDays, nwogWeeks)}</span>
-        {isExpired ? (
-          <button
-            type="button"
-            className="btn btn--ghost btn--sm btn--delete"
-            onClick={() => onDelete(record)}
-          >
-            <TrashIcon width={14} height={14} /> Delete expired
-          </button>
-        ) : confirming ? (
+        {confirming ? (
           <span className="confirm-row">
-            <span className="confirm-row__text">Delete this registration?</span>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={() => setConfirming(false)}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm btn--strong"
-              onClick={() => {
-                setConfirming(false);
-                onDelete(record);
-              }}
-            >
-              Confirm
-            </button>
+            <span className="confirm-row__text">Permanently delete this registration?</span>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setConfirming(false)}>Cancel</button>
+            <button type="button" className="btn btn--ghost btn--sm btn--strong" onClick={() => { setConfirming(false); onDelete(record); }}>Confirm delete</button>
           </span>
         ) : (
-          <button
-            type="button"
-            className="btn btn--ghost btn--sm"
-            onClick={() => setConfirming(true)}
-          >
-            <TrashIcon width={14} height={14} /> Delete
-          </button>
+          <button type="button" className="btn btn--ghost btn--sm btn--delete" onClick={() => setConfirming(true)}><TrashIcon width={14} height={14} /> Delete</button>
         )}
       </div>
     </article>
