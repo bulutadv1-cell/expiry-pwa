@@ -842,7 +842,7 @@ export default function App() {
           </div>
         </section>
 
-        {pendingCount > 0 && (
+        {(pendingCount > 0 || state.meta.queueReviewRequired) && (
           <section className="panel" aria-labelledby="queue-review-title" style={{ marginBottom: 20 }}>
             <div className="panel__head">
               <div>
@@ -850,7 +850,7 @@ export default function App() {
                 <h2 id="queue-review-title" className="panel__title">Pending queue review</h2>
                 <p className="field__hint">{pendingCount} pending operations are preserved on this device. Automatic changes and cloud writes are paused.</p>
               </div>
-              <div className="panel__actions">
+              <div className="panel__actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button type="button" className="btn btn--ghost" onClick={handleExportQueue} disabled={syncing}>Export queue JSON</button>
                 <button type="button" className="btn btn--primary" onClick={() => void handleReconcileQueue()} disabled={!queueExportedForReview || syncing || !online || !sheetUrl}>
                   {syncing ? 'Checking cloud…' : 'Reconcile read-only'}
