@@ -198,16 +198,25 @@ export default function App() {
           });
         } else {
           const delta = await listRemoteChanges(url, token, cursor);
-          const latestById = new Map<string, (typeof delta.changes)[number]>();
-          for (const change of delta.changes) latestById.set(change.id, change);
-          const latest = [...latestById.values()];
-          const changedRecords = latest.filter((change) => change.type === 'upsert' && change.record).map((change) => change.record);
-          const changedTombstones = latest.filter((change) => change.type === 'delete')
-            .map((change) => ({ id: change.id, deleted_at: change.changed_at }));
-          updateState((prev) => {
-            const merged = mergeRemoteIntoState(prev, changedRecords, todayNY, changedTombstones, false);
-            return { ...merged, meta: { ...merged.meta, remoteRevision: delta.revision } };
-          });
+          if (delta.resetRequired) {
+            // The server compacted history beyond this device's cursor. Reconcile
+            // against the full snapshot, including permanent deletion tombstones.
+            updateState((prev) => {
+              const merged = mergeRemoteIntoState(prev, delta.records, todayNY, delta.tombstones, true);
+              return { ...merged, meta: { ...merged.meta, remoteRevision: delta.revision } };
+            });
+          } else {
+            const latestById = new Map<string, (typeof delta.changes)[number]>();
+            for (const change of delta.changes) latestById.set(change.id, change);
+            const latest = [...latestById.values()];
+            const changedRecords = latest.filter((change) => change.type === 'upsert' && change.record).map((change) => change.record);
+            const changedTombstones = latest.filter((change) => change.type === 'delete')
+              .map((change) => ({ id: change.id, deleted_at: change.changed_at }));
+            updateState((prev) => {
+              const merged = mergeRemoteIntoState(prev, changedRecords, todayNY, changedTombstones, false);
+              return { ...merged, meta: { ...merged.meta, remoteRevision: delta.revision } };
+            });
+          }
         }
 
         // Required order after successful cloud reconciliation: expired deletes,

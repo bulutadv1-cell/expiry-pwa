@@ -32,6 +32,9 @@ var TOMBSTONES_SHEET_NAME = 'deletion_tombstones';
 var TOMBSTONE_HEADERS = ['id', 'deleted_at'];
 var CHANGE_SHEET_NAME = 'sync_changes';
 var CHANGE_HEADERS = ['revision', 'type', 'id', 'record_json', 'changed_at'];
+// Keep a bounded delta window. Devices older than this window receive a full snapshot.
+var CHANGE_LOG_MAX_ENTRIES = 1500;
+var CHANGE_LOG_RETAIN_ENTRIES = 1000;
 var HEADERS = [
   'id',
   'kind',
@@ -94,7 +97,17 @@ function doPost(e) {
           var bootstrapTombstones = getTombstoneSheet_(spreadsheet);
           ensureChangeLogInitialized_(changeSheet, readRecords_(bootstrapSheet), readTombstones_(bootstrapTombstones));
         }
-        return json_({ ok: true, changes: readChangesSince_(changeSheet, Math.floor(sinceRevision)), revision: currentRevision_(changeSheet) });
+        var requestedRevision = Math.floor(sinceRevision);
+        var latestRevision = currentRevision_(changeSheet);
+        var oldestRevision = oldestRetainedRevision_(changeSheet);
+        // A compacted log cannot serve an older cursor. A cursor ahead of the server
+        // also requires a snapshot rather than silently moving the client backwards.
+        if ((oldestRevision > 0 && requestedRevision < oldestRevision - 1) || requestedRevision > latestRevision) {
+          var snapshotSheet = getSheet_(spreadsheet);
+          var snapshotTombstones = getTombstoneSheet_(spreadsheet);
+          return json_({ ok: true, resetRequired: true, records: readRecords_(snapshotSheet), tombstones: readTombstones_(snapshotTombstones), revision: latestRevision });
+        }
+        return json_({ ok: true, resetRequired: false, changes: readChangesSince_(changeSheet, requestedRevision), revision: latestRevision });
       }
 
       var sheet = getSheet_(spreadsheet);
@@ -395,7 +408,19 @@ function appendChange_(sheet, type, id, record) {
   var revision = currentRevision_(sheet) + 1;
   var row = [revision, type, id, record ? JSON.stringify(record) : '', new Date().toISOString()];
   var range = sheet.getRange(sheet.getLastRow() + 1, 1, 1, CHANGE_HEADERS.length);
-  range.setNumberFormat('@'); range.setValues([row]); return revision;
+  range.setNumberFormat('@'); range.setValues([row]);
+  compactChangeLog_(sheet);
+  return revision;
+}
+function oldestRetainedRevision_(sheet) {
+  if (sheet.getLastRow() < 2) return 0;
+  return Number(sheet.getRange(2, 1).getValue()) || 0;
+}
+function compactChangeLog_(sheet) {
+  var entryCount = Math.max(0, sheet.getLastRow() - 1);
+  if (entryCount <= CHANGE_LOG_MAX_ENTRIES) return;
+  var removeCount = entryCount - CHANGE_LOG_RETAIN_ENTRIES;
+  if (removeCount > 0) sheet.deleteRows(2, removeCount);
 }
 function ensureChangeLogInitialized_(sheet, records, tombstones) {
   if (sheet.getLastRow() > 1) return;
@@ -416,11 +441,10 @@ function recordChangeDiff_(sheet, tombstoneSheet, before, after) {
 }
 function readChangesSince_(sheet, sinceRevision) {
   var last = sheet.getLastRow();
-  // Revisions are contiguous and each append occupies the matching row (revision + 1).
-  // Read only the tail requested by this device instead of the entire history.
-  var firstRow = Math.max(2, Math.floor(sinceRevision) + 2);
-  if (last < firstRow) return [];
-  var values = sheet.getRange(firstRow, 1, last - firstRow + 1, CHANGE_HEADERS.length).getValues();
+  if (last < 2) return [];
+  // After compaction, physical row numbers no longer equal revision + 1.
+  // Scan the bounded retained window and return only revisions newer than the cursor.
+  var values = sheet.getRange(2, 1, last - 1, CHANGE_HEADERS.length).getValues();
   var out = [];
   for (var i = 0; i < values.length; i += 1) {
     var revision = Number(values[i][0]) || 0; if (revision <= sinceRevision) continue;
