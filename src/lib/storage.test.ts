@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRegistration } from './expiry';
-import { applySettings, createDefaultState, enqueueDelete, enqueueUpsert, mergeRemoteIntoState, reconcilePausedQueueWithSnapshot } from './storage';
+import { applySettings, createDefaultState, enqueueDelete, enqueueUpsert, mergeRemoteIntoState, reconcilePausedQueueWithSnapshot, loadState } from './storage';
 
 describe('local sync queue', () => {
   it('coalesces updates and permanent deletes by id', () => {
@@ -32,6 +32,15 @@ describe('Last Write Wins merge', () => {
     const merged=mergeRemoteIntoState({...createDefaultState(),records:[local]},[remote],'2026-08-20');
     expect(merged.records[0].display_name).toBe('REMOTE NEWER');
   });
+  it('clears a pending upsert when the cloud already has an equal or newer version', () => {
+    const local = createRegistration('NDOG', '2026-08-18', 5, 'same-id', '2026-08-19T00:00:00.000Z');
+    const pending = enqueueUpsert({ ...createDefaultState(), records: [local] }, local);
+    const remote = { ...local, display_name: 'REMOTE NEWER', updated_at: '2026-08-20T00:00:00.000Z' };
+    const merged = mergeRemoteIntoState(pending, [remote], '2026-08-21', [], false);
+    expect(merged.queue.some((op) => op.id === local.id)).toBe(false);
+    expect(merged.records[0].display_name).toBe('REMOTE NEWER');
+  });
+
   it('does not resurrect a local record older than a server deletion tombstone', () => {
     const stale = createRegistration('NDOG', '2026-08-18', 5, 'deleted-id', '2026-08-18T00:00:00.000Z');
     const merged = mergeRemoteIntoState(
@@ -88,20 +97,20 @@ describe('paused queue reconciliation', () => {
   it('clears a pending delete only when the row is absent and its tombstone exists', () => {
     const state = enqueueDelete(createDefaultState(), 'already-deleted');
     const result = reconcilePausedQueueWithSnapshot(
-      { ...state, meta: { ...state.meta, queueReviewRequired: true } },
+      { ...state, queue: [], legacyQueue: state.queue, meta: { ...state.meta, queueReviewRequired: true } },
       [],
       [{ id: 'already-deleted', deleted_at: '2026-08-19T00:00:00.000Z' }],
       42,
     );
-    expect(result.queue).toHaveLength(0);
+    expect(result.legacyQueue).toHaveLength(0);
     expect(result.meta.queueReviewRequired).toBe(false);
     expect(result.meta.remoteRevision).toBe(42);
   });
 
   it('keeps a delete paused if the cloud has no matching tombstone', () => {
     const state = enqueueDelete(createDefaultState(), 'unknown-delete');
-    const result = reconcilePausedQueueWithSnapshot(state, [], [], 42);
-    expect(result.queue).toHaveLength(1);
+    const result = reconcilePausedQueueWithSnapshot({ ...state, queue: [], legacyQueue: state.queue }, [], [], 42);
+    expect(result.legacyQueue).toHaveLength(1);
     expect(result.meta.queueReviewRequired).toBe(true);
   });
 
@@ -109,8 +118,8 @@ describe('paused queue reconciliation', () => {
     const local = createRegistration('NDOG', '2026-08-18', 5, 'same', '2026-08-19T00:00:00.000Z');
     const state = enqueueUpsert(createDefaultState(), local);
     const remote = { ...local, updated_at: '2026-08-20T00:00:00.000Z' };
-    const result = reconcilePausedQueueWithSnapshot(state, [remote], [], 43);
-    expect(result.queue).toHaveLength(0);
+    const result = reconcilePausedQueueWithSnapshot({ ...state, queue: [], legacyQueue: state.queue }, [remote], [], 43);
+    expect(result.legacyQueue).toHaveLength(0);
     expect(result.records[0].updated_at).toBe(remote.updated_at);
     expect(result.meta.queueReviewRequired).toBe(false);
   });
@@ -118,11 +127,11 @@ describe('paused queue reconciliation', () => {
   it('preserves unresolved local-only records as paused upserts and never queues deletes', () => {
     const local = createRegistration('NDOG', '2026-08-18', 5, 'local-only', '2026-08-18T00:00:00.000Z');
     const state = { ...createDefaultState(), records: [local], meta: { ...createDefaultState().meta, queueReviewRequired: true } };
-    const result = reconcilePausedQueueWithSnapshot(state, [], [], 44);
+    const result = reconcilePausedQueueWithSnapshot({ ...state, queue: [], legacyQueue: [] }, [], [], 44);
     expect(result.records.map((item) => item.id)).toContain('local-only');
-    expect(result.queue).toEqual([{ id: 'local-only', type: 'upsert', record: local, rev: 1 }]);
+    expect(result.legacyQueue).toEqual([{ id: 'local-only', type: 'upsert', record: local, rev: 1 }]);
     expect(result.meta.queueReviewRequired).toBe(true);
-    expect(result.queue.every((op) => op.type !== 'delete')).toBe(true);
+    expect(result.legacyQueue.every((op) => op.type !== 'delete')).toBe(true);
   });
 
   it('does not queue a remote logical duplicate for deletion during read-only reconciliation', () => {
@@ -135,6 +144,44 @@ describe('paused queue reconciliation', () => {
       45,
     );
     expect(result.records.map((item) => item.id)).toEqual(['local']);
-    expect(result.queue).toHaveLength(0);
+    expect(result.legacyQueue).toHaveLength(0);
+  });
+});
+
+describe('legacy queue isolation', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('migrates a persisted pre-split queue into legacyQueue without making it sendable', () => {
+    const oldDelete = { id: 'old-delete', type: 'delete', rev: 19 };
+    const stored = {
+      records: [], queue: [oldDelete], settings: {}, meta: { rev: 19, remoteRevision: 5, queueReviewRequired: true },
+    };
+    const values = new Map([['expiry-pwa:v1', JSON.stringify(stored)]]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    });
+    const loaded = loadState();
+    expect(loaded.queue).toEqual([]);
+    expect(loaded.legacyQueue).toEqual([oldDelete]);
+    expect(loaded.meta.queueReviewRequired).toBe(false);
+  });
+
+  it('keeps new queue operations separate while reconciling legacy operations', () => {
+    const legacy = enqueueDelete(createDefaultState(), 'legacy-id');
+    const fresh = enqueueUpsert(createDefaultState(), createRegistration('NDOG', '2026-08-18', 5, 'new-id', '2026-08-20T00:00:00.000Z'));
+    const combined = {
+      ...legacy,
+      queue: fresh.queue,
+      legacyQueue: legacy.queue,
+    };
+    const result = reconcilePausedQueueWithSnapshot(
+      combined,
+      [],
+      [{ id: 'legacy-id', deleted_at: '2026-08-21T00:00:00.000Z' }],
+      46,
+    );
+    expect(result.queue).toEqual(fresh.queue);
+    expect(result.legacyQueue).toEqual([]);
   });
 });

@@ -24,6 +24,7 @@ export interface SyncMeta {
 export interface AppState {
   records: Registration[];
   queue: QueueOp[];
+  legacyQueue: QueueOp[];
   settings: Settings;
   meta: SyncMeta;
 }
@@ -71,6 +72,7 @@ export function createDefaultState(): AppState {
   return {
     records: [],
     queue: [],
+    legacyQueue: [],
     settings: { ...DEFAULT_SETTINGS },
     meta: { rev: 0, remoteRevision: 0, queueReviewRequired: false, lastSyncAt: null, lastError: null },
   };
@@ -126,35 +128,39 @@ export function loadState(): AppState {
       }
     }
 
-    // Keep at most one operation per id (the newest revision).
-    const queueById = new Map<string, QueueOp>();
-    const rawQueue = Array.isArray(parsed.queue) ? parsed.queue : [];
-    for (const item of rawQueue) {
-      if (!item || typeof item !== 'object') continue;
-      const candidate = item as Record<string, unknown>;
-      const id = typeof candidate.id === 'string' ? candidate.id : '';
-      const rev =
-        typeof candidate.rev === 'number' && Number.isFinite(candidate.rev)
-          ? Math.trunc(candidate.rev)
-          : 0;
-      if (!id || rev <= 0) continue;
-
-      if (candidate.type === 'upsert') {
-        const record = sanitizeRecord(candidate.record);
-        if (!record || record.id !== id) continue;
-        const existing = queueById.get(id);
-        if (!existing || rev > existing.rev) {
-          queueById.set(id, { id, type: 'upsert', record, rev });
-        }
-      } else if (candidate.type === 'delete') {
-        const existing = queueById.get(id);
-        if (!existing || rev > existing.rev) {
-          queueById.set(id, { id, type: 'delete', rev });
+    // Existing persisted operations are quarantined once as legacy work.
+    // After migration, only the explicit legacyQueue remains quarantined;
+    // the regular queue is reserved for new, independently syncable changes.
+    const parseQueue = (rawItems: unknown[]): QueueOp[] => {
+      const byId = new Map<string, QueueOp>();
+      for (const item of rawItems) {
+        if (!item || typeof item !== 'object') continue;
+        const candidate = item as Record<string, unknown>;
+        const id = typeof candidate.id === 'string' ? candidate.id : '';
+        const rev = typeof candidate.rev === 'number' && Number.isFinite(candidate.rev)
+          ? Math.trunc(candidate.rev) : 0;
+        if (!id || rev <= 0) continue;
+        if (candidate.type === 'upsert') {
+          const record = sanitizeRecord(candidate.record);
+          if (!record || record.id !== id) continue;
+          const existing = byId.get(id);
+          if (!existing || rev > existing.rev) byId.set(id, { id, type: 'upsert', record, rev });
+        } else if (candidate.type === 'delete') {
+          const existing = byId.get(id);
+          if (!existing || rev > existing.rev) byId.set(id, { id, type: 'delete', rev });
         }
       }
-    }
-    const queue = Array.from(queueById.values()).sort((a, b) => a.rev - b.rev);
-    const maxQueueRev = queue.reduce((max, op) => Math.max(max, op.rev), 0);
+      return Array.from(byId.values()).sort((a, b) => a.rev - b.rev);
+    };
+    const alreadyMigrated = Array.isArray((parsed as Record<string, unknown>).legacyQueue);
+    const queue = alreadyMigrated
+      ? parseQueue(Array.isArray(parsed.queue) ? parsed.queue : [])
+      : [];
+    const legacyQueue = alreadyMigrated
+      ? parseQueue(Array.isArray((parsed as Record<string, unknown>).legacyQueue)
+        ? (parsed as Record<string, unknown>).legacyQueue as unknown[] : [])
+      : parseQueue(Array.isArray(parsed.queue) ? parsed.queue : []);
+    const maxQueueRev = [...queue, ...legacyQueue].reduce((max, op) => Math.max(max, op.rev), 0);
 
     const metaRaw = (parsed.meta ?? {}) as Partial<SyncMeta>;
     const metaRev = typeof metaRaw.rev === 'number' && Number.isFinite(metaRaw.rev) ? Math.trunc(metaRaw.rev) : 0;
@@ -162,12 +168,13 @@ export function loadState(): AppState {
     const meta: SyncMeta = {
       rev: Math.max(metaRev, maxQueueRev),
       remoteRevision,
-      queueReviewRequired: Boolean(metaRaw.queueReviewRequired),
+      // Legacy work is quarantined separately and never blocks new operations.
+      queueReviewRequired: false,
       lastSyncAt: typeof metaRaw.lastSyncAt === 'string' ? metaRaw.lastSyncAt : null,
       lastError: typeof metaRaw.lastError === 'string' ? metaRaw.lastError : null,
     };
 
-    return { records, queue, settings, meta };
+    return { records, queue, legacyQueue, settings, meta };
   } catch {
     if (originalRaw !== null) {
       corruptStoragePreserved = true;
@@ -283,7 +290,7 @@ export function reconcilePausedQueueWithSnapshot(
     }
   }
 
-  const queue = state.queue.filter((op) => {
+  const queue = state.legacyQueue.filter((op) => {
     const remote = remoteById.get(op.id);
     const deletedAt = tombstonesById.get(op.id);
     if (op.type === 'delete') {
@@ -354,7 +361,7 @@ export function reconcilePausedQueueWithSnapshot(
   return {
     ...state,
     records,
-    queue: reconciledQueue,
+    legacyQueue: reconciledQueue,
     meta: {
       ...state.meta,
       rev,
@@ -454,11 +461,20 @@ export function mergeRemoteIntoState(
 
     const local = records.find((record) => record.id === remote.id);
     if (local) {
-      // Local edits that have not been pushed yet always win.
-      if (hasOp(remote.id, 'upsert')) continue;
-
-      const localTime = Date.parse(local.updated_at || '');
+      const pendingUpsert = queue.find((op) => op.id === remote.id && op.type === 'upsert');
+      const localTime = pendingUpsert?.type === 'upsert'
+        ? Date.parse(pendingUpsert.record.updated_at || '')
+        : Date.parse(local.updated_at || '');
       const remoteTime = Date.parse(remote.updated_at || '');
+      // If the server already has an equal/newer version, the pending local
+      // upsert is resolved by the remote state and must not be retried forever.
+      if (pendingUpsert && Number.isFinite(localTime) && Number.isFinite(remoteTime) && remoteTime >= localTime) {
+        queue = queue.filter((op) => op.id !== remote.id);
+        records = records.map((record) => record.id === remote.id ? remote : record);
+        continue;
+      }
+      if (pendingUpsert) continue;
+
       if (Number.isFinite(remoteTime) && (!Number.isFinite(localTime) || remoteTime >= localTime)) {
         const key = logicalKey(remote.kind, remote.registered_date);
         const collides = records.some(

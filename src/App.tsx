@@ -46,7 +46,7 @@ import {
   saveState,
   saveRecoveredState,
 } from './lib/storage';
-import { runAutoRegister, type AutoRegisterResult } from './lib/autoRegister';
+import { runAutoRegister } from './lib/autoRegister';
 import type { AppState } from './lib/storage';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -54,26 +54,9 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
-function pl(count: number, noun: string): string {
-  return `${noun}${count === 1 ? '' : 's'}`;
-}
-
-/** Load persisted state and apply auto-delete expired once, on open, if enabled. */
+/** Load persisted state without mutating records before a successful cloud read. */
 function loadInitialState(): { state: AppState; initialPurgeCount: number } {
-  const loaded = loadState();
-  // Any queue that survives a page restart must be reviewed before it can be replayed.
-  // Persist the pause before startup effects or automatic expiry cleanup can run.
-  if (loaded.queue.length > 0 && !loaded.meta.queueReviewRequired) {
-    loaded.meta = { ...loaded.meta, queueReviewRequired: true };
-    saveState(loaded);
-  }
-  const queueNeedsReview = loaded.meta.queueReviewRequired || loaded.queue.length > 0;
-  if (!loaded.settings.autoDeleteExpired || queueNeedsReview) return { state: loaded, initialPurgeCount: 0 };
-  const t = todayISOInTimeZone('America/New_York');
-  const purged = purgeExpiredLocally(loaded, t);
-  if (purged.removed.length === 0) return { state: loaded, initialPurgeCount: 0 };
-  saveState(purged.state);
-  return { state: purged.state, initialPurgeCount: purged.removed.length };
+  return { state: loadState(), initialPurgeCount: 0 };
 }
 
 interface StatTileProps {
@@ -101,7 +84,6 @@ export default function App() {
   const initialLoad = useMemo(() => loadInitialState(), []);
   const [state, setState] = useState<AppState>(initialLoad.state);
   const stateRef = useRef(state);
-  const initialPurgeDoneRef = useRef(initialLoad.initialPurgeCount > 0);
   const recoveryAttemptedRef = useRef(false);
 
   const [today, setToday] = useState<ISODate>(() => todayISOInTimeZone('America/New_York'));
@@ -155,7 +137,7 @@ export default function App() {
   const flushQueue = useCallback(async (): Promise<void> => {
     const current = stateRef.current;
     const url = current.settings.sheetUrl.trim();
-    if (!url || current.queue.length === 0 || current.meta.queueReviewRequired) return;
+    if (!url || current.queue.length === 0) return;
     if (!navigator.onLine) {
       throw new Error('You are offline. Pending changes will sync when the connection returns.');
     }
@@ -168,7 +150,15 @@ export default function App() {
       else deletes.push(op.id);
     }
 
-    await applyRemote(url, current.settings.syncToken, upserts, deletes);
+    const applied = await applyRemote(url, current.settings.syncToken, upserts, deletes);
+    // A successful HTTP response can still contain rejected/stale upserts.
+    // Keep the entire batch queued unless every upsert was actually applied;
+    // replay is safe because Apps Script uses ID/timestamp-aware upserts.
+    // Delete counts are not compared: Apps Script reports rows removed, while
+    // an already-absent row can still receive its required tombstone.
+    if (applied.upserts !== upserts.length) {
+      throw new Error(`Apps Script applied ${applied.upserts} of ${upserts.length} upserts. The pending batch was retained for reconciliation and retry.`);
+    }
 
     updateState((prev) => ({
       ...prev,
@@ -184,14 +174,6 @@ export default function App() {
 
   const performSync = useCallback(async (pull: boolean, announce = false): Promise<void> => {
     if (!stateRef.current.settings.sheetUrl.trim()) return;
-    const current = stateRef.current;
-    const queueNeedsReview = current.meta.queueReviewRequired
-      || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0);
-    // Safe Mode is a hard stop: do not push, pull, or merge cloud changes.
-    if (queueNeedsReview) {
-      if (announce) setNotice({ tone: 'info', text: 'Sync is locked while pending operations await review. Export the queue first; no cloud data has been merged or changed.' });
-      return;
-    }
     if (syncingRef.current) {
       rerunRef.current = true;
       rerunPullRef.current = rerunPullRef.current || pull;
@@ -203,75 +185,59 @@ export default function App() {
     syncingRef.current = true;
     setSyncing(true);
     try {
-      const t = refreshToday();
+      const url = stateRef.current.settings.sheetUrl.trim();
+      const token = stateRef.current.settings.syncToken;
+      const todayNY = refreshToday();
 
-      // Never mutate records automatically while legacy queued operations await review.
-      const queueNeedsReview = stateRef.current.meta.queueReviewRequired
-        || ((stateRef.current.meta.remoteRevision || 0) <= 0 && stateRef.current.queue.length > 0);
-
-      // Local auto-delete happens before pushing, so deletes go out in this pass.
-      if (!queueNeedsReview && stateRef.current.settings.autoDeleteExpired) {
-        const purged = purgeExpiredLocally(stateRef.current, t);
-        if (purged.removed.length > 0) updateState(() => purged.state);
-      }
-
-      const needsLegacyQueueReview = pull && (stateRef.current.meta.remoteRevision || 0) <= 0 && stateRef.current.queue.length > 0;
-      if (!needsLegacyQueueReview) await flushQueue();
-
+      // Cloud read is the gate: no automatic registration or deletion may run
+      // until the current remote state has been fetched and merged successfully.
       if (pull) {
-        const url = stateRef.current.settings.sheetUrl.trim();
-        const token = stateRef.current.settings.syncToken;
         const cursor = stateRef.current.meta.remoteRevision || 0;
-        const pulledToday = refreshToday();
         if (cursor <= 0) {
-          // One-time bootstrap for a new device: obtain a full snapshot and its revision.
           const snapshot = await listRemote(url, token);
           updateState((prev) => {
-            const merged = mergeRemoteIntoState(prev, snapshot.records, pulledToday, snapshot.tombstones, true);
-            return { ...merged, meta: { ...merged.meta, remoteRevision: snapshot.revision, queueReviewRequired: prev.queue.length > 0 || prev.meta.queueReviewRequired } };
+            const merged = mergeRemoteIntoState(prev, snapshot.records, todayNY, snapshot.tombstones, true);
+            return { ...merged, meta: { ...merged.meta, remoteRevision: snapshot.revision } };
           });
         } else {
-          // Normal operation: fetch only events newer than this device's cursor.
           const delta = await listRemoteChanges(url, token, cursor);
           const latestById = new Map<string, (typeof delta.changes)[number]>();
           for (const change of delta.changes) latestById.set(change.id, change);
           const latest = [...latestById.values()];
           const changedRecords = latest.filter((change) => change.type === 'upsert' && change.record).map((change) => change.record);
-          const changedTombstones = latest.filter((change) => change.type === 'delete').map((change) => ({ id: change.id, deleted_at: change.changed_at }));
+          const changedTombstones = latest.filter((change) => change.type === 'delete')
+            .map((change) => ({ id: change.id, deleted_at: change.changed_at }));
           updateState((prev) => {
-            const merged = mergeRemoteIntoState(prev, changedRecords, pulledToday, changedTombstones, false);
+            const merged = mergeRemoteIntoState(prev, changedRecords, todayNY, changedTombstones, false);
             return { ...merged, meta: { ...merged.meta, remoteRevision: delta.revision } };
           });
         }
-        // Legacy offline operations are held until the user explicitly reviews and approves them.
-        if (stateRef.current.meta.queueReviewRequired) {
-          setNotice({ tone: 'info', text: `Cloud snapshot loaded. ${stateRef.current.queue.length} older pending operations were preserved and paused to prevent overwriting newer cloud data. Review the records before using Sync now.` });
-        } else {
-          await flushQueue();
+
+        // Required order after successful cloud reconciliation: expired deletes,
+        // then eligible 14-day backfill, then push only the new queue.
+        const latestState = stateRef.current;
+        if (latestState.settings.autoDeleteExpired) {
+          const purged = purgeExpiredLocally(latestState, todayNY);
+          if (purged.removed.length > 0) updateState(() => purged.state);
+        }
+        if (stateRef.current.settings.autoRegisterDue) {
+          const registered = runAutoRegister(stateRef.current, stateRef.current.settings);
+          if (registered.created.length > 0) updateState(() => registered.state);
         }
       }
 
+      // Only the new queue is ever sent. legacyQueue is quarantined and never
+      // passed to applyRemote, regardless of its contents.
+      await flushQueue();
       updateState((prev) => ({
         ...prev,
         meta: { ...prev.meta, lastSyncAt: new Date().toISOString(), lastError: null },
       }));
-      if (announce) {
-        setNotice({ tone: 'success', text: 'Synced with Google Sheets.' });
-      }
+      if (announce) setNotice({ tone: 'success', text: 'Synced with Google Sheets.' });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      updateState((prev) => ({
-        ...prev,
-        meta: {
-          ...prev.meta,
-          lastError: message,
-          // A failed push must not be retried automatically on a later startup.
-          queueReviewRequired: prev.queue.length > 0 ? true : prev.meta.queueReviewRequired,
-        },
-      }));
-      if (announce) {
-        setNotice({ tone: 'error', text: `Sync failed: ${message}` });
-      }
+      updateState((prev) => ({ ...prev, meta: { ...prev.meta, lastError: message } }));
+      if (announce) setNotice({ tone: 'error', text: `Sync failed: ${message}. Pending new operations were preserved for retry.` });
     } finally {
       syncingRef.current = false;
       setSyncing(false);
@@ -290,71 +256,15 @@ export default function App() {
     performSyncRef.current = performSync;
   }, [performSync]);
 
-  const applyAutoDeleteLocal = useCallback((): number => {
-    const current = stateRef.current;
-    const queueNeedsReview = current.meta.queueReviewRequired
-      || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0);
-    if (!current.settings.autoDeleteExpired || queueNeedsReview) return 0;
-    const t = refreshToday();
-    const purged = purgeExpiredLocally(current, t);
-    if (purged.removed.length === 0) return 0;
-    updateState(() => purged.state);
-    return purged.removed.length;
-  }, [refreshToday, updateState]);
-
-  // Unified startup / reconnect / visibility trigger:
-  //   1. refresh today
-  //   2. auto-register (backfill) — if enabled
-  //   3. auto-delete expired — if enabled
-  //   4. sync with sheet — if configured and online
+  // App open, reconnect and visibility: fetch/reconcile first; automatic work
+  // runs only inside performSync after that cloud read succeeds.
   const handleStartupTriggers = useCallback(async (announce = false): Promise<void> => {
-    // Do not mutate or sync the empty fallback state while corrupt local data is awaiting recovery.
     if (hasCorruptStorageBackup()) return;
     refreshToday();
-
-    // Safe Mode blocks every automatic mutation and every cloud pull/merge.
-    const queueNeedsReview = stateRef.current.meta.queueReviewRequired
-      || ((stateRef.current.meta.remoteRevision || 0) <= 0 && stateRef.current.queue.length > 0);
-    if (queueNeedsReview) return;
-
-    // A trigger arriving during an in-flight sync must not mutate the queue
-    // or records. Ask the sync coordinator to coalesce the trigger instead.
-    if (syncingRef.current) return;
-
-    // 2. Auto-register first (backfill), before expired purge.
-    if (!queueNeedsReview && stateRef.current.settings.autoRegisterDue) {
-      const result: AutoRegisterResult = runAutoRegister(
-        stateRef.current,
-        stateRef.current.settings,
-      );
-      if (result.created.length > 0) {
-        updateState(() => result.state);
-      }
-    }
-
-    // 3. Auto-delete expired locally.
-    // On the very first mount, loadInitialState() already purged — just show the
-    // toast for that initial count and skip a redundant second purge.
-    if (initialPurgeDoneRef.current) {
-      initialPurgeDoneRef.current = false;
-      const count = initialLoad.initialPurgeCount;
-      if (count > 0 && !announce) {
-        setNotice({
-          tone: 'success',
-          text: `Removed ${count} expired ${pl(count, 'registration')}.`,
-        });
-      }
-    } else {
-      // Subsequent triggers (visibility, online): silently purge any newly
-      // expired records without showing a toast every time.
-      applyAutoDeleteLocal();
-    }
-
-    // 4. Sync with sheet if configured and online.
-    if (stateRef.current.settings.sheetUrl.trim() && navigator.onLine) {
-      void performSyncRef.current(true, announce);
-    }
-  }, [refreshToday, applyAutoDeleteLocal, updateState, initialLoad.initialPurgeCount]);
+    if (!stateRef.current.settings.sheetUrl.trim()) return;
+    if (!navigator.onLine) return;
+    await performSyncRef.current(true, announce);
+  }, [refreshToday]);
 
   // If the main LocalStorage document is malformed, try a read-only cloud recovery
   // using the separately persisted connection. The corrupt bytes remain in the backup.
@@ -480,6 +390,7 @@ export default function App() {
 
   const sheetUrl = state.settings.sheetUrl.trim();
   const pendingCount = state.queue.length;
+  const legacyPendingCount = state.legacyQueue.length;
 
   type BadgeTone = 'local' | 'ok' | 'pending' | 'busy' | 'offline' | 'error';
   let badge: { tone: BadgeTone; label: string; detail: string };
@@ -530,9 +441,6 @@ export default function App() {
 
     const current = stateRef.current;
     if (syncingRef.current) return 'A sync is in progress. Wait until it finishes before changing records.';
-    if (current.meta.queueReviewRequired || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0)) {
-      return 'Pending operations are under review. Export and review the queue before making more record changes.';
-    }
     const key = logicalKey(kind, registeredDate);
     if (current.records.some((record) => logicalKey(record.kind, record.registered_date) === key)) {
       return `${kind} for ${shortDateWithYear(registeredDate)} is already registered.`;
@@ -552,13 +460,8 @@ export default function App() {
   }, [refreshToday, updateState]);
 
   const handleDelete = useCallback((record: Registration) => {
-    const current = stateRef.current;
     if (syncingRef.current) {
       setNotice({ tone: 'info', text: 'A sync is in progress. Wait until it finishes before deleting records.' });
-      return;
-    }
-    if (current.meta.queueReviewRequired || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0)) {
-      setNotice({ tone: 'info', text: 'Delete is paused while pending operations are under review.' });
       return;
     }
     updateState((prev) => {
@@ -577,27 +480,13 @@ export default function App() {
       return;
     }
     updateState((prev) => applySettings(prev, nextSettings));
-    const t = refreshToday();
     setSettingsOpen(false);
     setNotice({ tone: 'success', text: 'Settings saved.' });
-
-    const queueNeedsReview = stateRef.current.meta.queueReviewRequired
-      || ((stateRef.current.meta.remoteRevision || 0) <= 0 && stateRef.current.queue.length > 0);
-    if (!queueNeedsReview && stateRef.current.settings.autoDeleteExpired) {
-      const purged = purgeExpiredLocally(stateRef.current, t);
-      if (purged.removed.length > 0) {
-        updateState(() => purged.state);
-        setNotice({
-          tone: 'success',
-          text: `Settings saved. Removed ${purged.removed.length} expired ${pl(purged.removed.length, 'registration')}.`,
-        });
-      }
-    }
 
     if (stateRef.current.settings.sheetUrl.trim() && navigator.onLine) {
       void handleStartupTriggers(true);
     }
-  }, [refreshToday, updateState, handleStartupTriggers]);
+  }, [updateState, handleStartupTriggers]);
 
   const handleManualSync = useCallback(() => {
     if (!stateRef.current.settings.sheetUrl.trim()) {
@@ -609,12 +498,6 @@ export default function App() {
       setNotice({ tone: 'error', text: 'You are offline. Pending changes will sync when the connection returns.' });
       return;
     }
-    const current = stateRef.current;
-    if (current.meta.queueReviewRequired || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0)) {
-      setSettingsOpen(false);
-      setNotice({ tone: 'info', text: 'Sync is locked while older pending operations await review. Export the queue first; no pending operation has been sent.' });
-      return;
-    }
     void handleStartupTriggers(true);
   }, [handleStartupTriggers]);
 
@@ -624,10 +507,10 @@ export default function App() {
       format: 'expiry-pwa-pending-queue',
       version: 1,
       exported_at: new Date().toISOString(),
-      queue_review_required: current.meta.queueReviewRequired,
+      queue_review_required: current.legacyQueue.length > 0,
       remote_revision: current.meta.remoteRevision,
-      pending_count: current.queue.length,
-      operations: current.queue,
+      pending_count: current.legacyQueue.length,
+      operations: current.legacyQueue,
     }, null, 2);
     const blob = new Blob([payload], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -675,10 +558,10 @@ export default function App() {
       );
       updateState(() => reconciled);
       setQueueExportedForReview(false);
-      if (reconciled.queue.length === 0) {
+      if (reconciled.legacyQueue.length === 0) {
         setNotice({ tone: 'success', text: 'Read-only reconciliation complete. Every pending operation was already reflected in Google Sheets. Nothing was uploaded or deleted.' });
       } else {
-        setNotice({ tone: 'info', text: `Read-only reconciliation complete. ${reconciled.queue.length} unresolved operations remain paused. Nothing was uploaded or deleted.` });
+        setNotice({ tone: 'info', text: `Read-only reconciliation complete. ${reconciled.legacyQueue.length} unresolved operations remain paused. Nothing was uploaded or deleted.` });
       }
     } catch (error) {
       setNotice({ tone: 'error', text: `Reconciliation failed: ${error instanceof Error ? error.message : String(error)}. The existing queue was preserved.` });
@@ -704,13 +587,8 @@ export default function App() {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    const current = stateRef.current;
     if (syncingRef.current) {
       setNotice({ tone: 'info', text: 'A sync is in progress. Wait until it finishes before importing records.' });
-      return;
-    }
-    if (current.meta.queueReviewRequired || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0)) {
-      setNotice({ tone: 'info', text: 'Import is paused while pending operations are under review. Export the queue before making record changes.' });
       return;
     }
     try {
@@ -842,13 +720,13 @@ export default function App() {
           </div>
         </section>
 
-        {(pendingCount > 0 || state.meta.queueReviewRequired) && (
+        {legacyPendingCount > 0 && (
           <section className="panel" aria-labelledby="queue-review-title" style={{ marginBottom: 20 }}>
             <div className="panel__head">
               <div>
                 <span className="eyebrow">SAFE MODE · READ ONLY</span>
                 <h2 id="queue-review-title" className="panel__title">Pending queue review</h2>
-                <p className="field__hint">{pendingCount} pending operations are preserved on this device. Automatic changes and cloud writes are paused.</p>
+                <p className="field__hint">{legacyPendingCount} older operations are preserved separately and will never be replayed automatically. New changes sync independently.</p>
               </div>
               <div className="panel__actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button type="button" className="btn btn--ghost" onClick={handleExportQueue} disabled={syncing}>Export queue JSON</button>
@@ -858,15 +736,15 @@ export default function App() {
               </div>
             </div>
             <details open={queueReviewExpanded} onToggle={(event) => setQueueReviewExpanded(event.currentTarget.open)}>
-              <summary className="field__label" style={{ cursor: 'pointer', padding: '10px 0' }}>View {pendingCount} pending operations</summary>
+              <summary className="field__label" style={{ cursor: 'pointer', padding: '10px 0' }}>View {legacyPendingCount} preserved operations</summary>
               <div className="sync-board">
-                {state.queue.map((op) => (
+                {state.legacyQueue.map((op) => (
                   <div className="sync-board__row" key={`${op.id}-${op.rev}`}>
                     <span>{op.type === 'upsert' ? 'UPSERT' : 'DELETE'} · rev {op.rev}</span>
                     <strong>{op.type === 'upsert' ? `${op.record.display_name} · ${op.record.registered_date}` : `Record ID: ${op.id}`}</strong>
                   </div>
                 ))}
-                {pendingCount === 0 && <div className="sync-board__row"><span>No pending operations</span><strong>Queue is empty</strong></div>}
+                {legacyPendingCount === 0 && <div className="sync-board__row"><span>No legacy operations</span><strong>Nothing quarantined</strong></div>}
               </div>
             </details>
             <p className="field__hint">First export the queue. Reconcile read-only then fetches a full cloud snapshot and removes only operations already confirmed by the server (for example, a delete with a matching tombstone and no remaining row). Unresolved operations stay paused. This action never uploads or deletes cloud records.</p>
