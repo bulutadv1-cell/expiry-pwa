@@ -500,8 +500,10 @@ export default function App() {
       const seenKeys = new Set<string>();
       const seenIds = new Set<string>();
       for (const raw of rawRecords) {
-        const record = sanitizeRecord(raw);
-        if (!record) continue;
+        const sanitized = sanitizeRecord(raw);
+        if (!sanitized) continue;
+        // Import is an intentional user edit; give it a fresh timestamp so LWW accepts it.
+        const record: Registration = { ...sanitized, updated_at: new Date().toISOString() };
         const key = logicalKey(record.kind, record.registered_date);
         if (seenKeys.has(key) || seenIds.has(record.id)) continue;
         seenKeys.add(key); seenIds.add(record.id); imported.push(record);
