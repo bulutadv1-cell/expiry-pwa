@@ -266,7 +266,6 @@ export function reconcilePausedQueueWithSnapshot(
 ): AppState {
   const remoteRecords: Registration[] = [];
   const remoteById = new Map<string, Registration>();
-  const remoteKeys = new Set<string>();
   for (const raw of remoteRaw) {
     const record = sanitizeRecord(raw);
     if (!record || remoteById.has(record.id)) continue;
@@ -288,7 +287,7 @@ export function reconcilePausedQueueWithSnapshot(
     if (op.type === 'delete') {
       // A delete is complete only when the row is absent and the server has
       // an explicit tombstone for that exact ID.
-      return !( !remote && deletedAt !== undefined );
+      return remote !== undefined || deletedAt === undefined;
     }
     const localTime = Date.parse(op.record.updated_at || '');
     if (remote) {
