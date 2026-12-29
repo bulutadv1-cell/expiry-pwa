@@ -400,7 +400,7 @@ function readChangesSince_(sheet, sinceRevision) {
     var revision = Number(values[i][0]) || 0; if (revision <= sinceRevision) continue;
     var type = text_(values[i][1]); var id = text_(values[i][2]); var record = null;
     if (type === 'upsert') { try { record = JSON.parse(text_(values[i][3])); } catch (error) { continue; } }
-    if (id && (type === 'delete' || (type === 'upsert' && record))) out.push({ revision: revision, type: type, id: id, record: record });
+    if (id && (type === 'delete' || (type === 'upsert' && record))) out.push({ revision: revision, type: type, id: id, record: record, changed_at: timestampCell_(values[i][4]) });
   }
   return out;
 }
