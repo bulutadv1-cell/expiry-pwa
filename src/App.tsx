@@ -154,7 +154,15 @@ export default function App() {
       else deletes.push(op.id);
     }
 
-    await applyRemote(url, current.settings.syncToken, upserts, deletes);
+    const applied = await applyRemote(url, current.settings.syncToken, upserts, deletes);
+    // A successful HTTP response can still contain rejected/stale upserts.
+    // Keep the entire batch queued unless every upsert was actually applied;
+    // replay is safe because Apps Script uses ID/timestamp-aware upserts.
+    // Delete counts are not compared: Apps Script reports rows removed, while
+    // an already-absent row can still receive its required tombstone.
+    if (applied.upserts !== upserts.length) {
+      throw new Error(`Apps Script applied ${applied.upserts} of ${upserts.length} upserts. The pending batch was retained for reconciliation and retry.`);
+    }
 
     updateState((prev) => ({
       ...prev,
