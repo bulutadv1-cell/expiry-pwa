@@ -302,9 +302,9 @@ export function mergeRemoteIntoState(
       // Local edits that have not been pushed yet always win.
       if (hasOp(remote.id, 'upsert')) continue;
 
-      const localTime = local.updated_at || '';
-      const remoteTime = remote.updated_at || '';
-      if (remoteTime >= localTime && remoteTime !== '') {
+      const localTime = Date.parse(local.updated_at || '');
+      const remoteTime = Date.parse(remote.updated_at || '');
+      if (Number.isFinite(remoteTime) && (!Number.isFinite(localTime) || remoteTime >= localTime)) {
         const key = logicalKey(remote.kind, remote.registered_date);
         const collides = records.some(
           (record) => record.id !== local.id && logicalKey(record.kind, record.registered_date) === key,
@@ -314,7 +314,7 @@ export function mergeRemoteIntoState(
         } else {
           records = records.map((record) => (record.id === local.id ? remote : record));
         }
-      } else if (localTime > remoteTime) {
+      } else if (Number.isFinite(localTime) && (!Number.isFinite(remoteTime) || localTime > remoteTime)) {
         upsertOp(local);
       }
       continue;
