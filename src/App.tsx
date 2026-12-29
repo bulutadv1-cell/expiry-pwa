@@ -60,7 +60,8 @@ function pl(count: number, noun: string): string {
 /** Load persisted state and apply auto-delete expired once, on open, if enabled. */
 function loadInitialState(): { state: AppState; initialPurgeCount: number } {
   const loaded = loadState();
-  if (!loaded.settings.autoDeleteExpired) return { state: loaded, initialPurgeCount: 0 };
+  const queueNeedsReview = loaded.meta.queueReviewRequired || ((loaded.meta.remoteRevision || 0) <= 0 && loaded.queue.length > 0);
+  if (!loaded.settings.autoDeleteExpired || queueNeedsReview) return { state: loaded, initialPurgeCount: 0 };
   const t = todayISOInTimeZone('America/New_York');
   const purged = purgeExpiredLocally(loaded, t);
   if (purged.removed.length === 0) return { state: loaded, initialPurgeCount: 0 };
@@ -187,8 +188,12 @@ export default function App() {
     try {
       const t = refreshToday();
 
+      // Never mutate records automatically while legacy queued operations await review.
+      const queueNeedsReview = stateRef.current.meta.queueReviewRequired
+        || ((stateRef.current.meta.remoteRevision || 0) <= 0 && stateRef.current.queue.length > 0);
+
       // Local auto-delete happens before pushing, so deletes go out in this pass.
-      if (stateRef.current.settings.autoDeleteExpired) {
+      if (!queueNeedsReview && stateRef.current.settings.autoDeleteExpired) {
         const purged = purgeExpiredLocally(stateRef.current, t);
         if (purged.removed.length > 0) updateState(() => purged.state);
       }
@@ -262,7 +267,9 @@ export default function App() {
 
   const applyAutoDeleteLocal = useCallback((): number => {
     const current = stateRef.current;
-    if (!current.settings.autoDeleteExpired) return 0;
+    const queueNeedsReview = current.meta.queueReviewRequired
+      || ((current.meta.remoteRevision || 0) <= 0 && current.queue.length > 0);
+    if (!current.settings.autoDeleteExpired || queueNeedsReview) return 0;
     const t = refreshToday();
     const purged = purgeExpiredLocally(current, t);
     if (purged.removed.length === 0) return 0;
@@ -280,8 +287,13 @@ export default function App() {
     if (hasCorruptStorageBackup()) return;
     refreshToday();
 
+    // A legacy queue must be reviewed before any automatic registration/deletion
+    // can add more operations or change records that may later be replayed.
+    const queueNeedsReview = stateRef.current.meta.queueReviewRequired
+      || ((stateRef.current.meta.remoteRevision || 0) <= 0 && stateRef.current.queue.length > 0);
+
     // 2. Auto-register first (backfill), before expired purge.
-    if (stateRef.current.settings.autoRegisterDue) {
+    if (!queueNeedsReview && stateRef.current.settings.autoRegisterDue) {
       const result: AutoRegisterResult = runAutoRegister(
         stateRef.current,
         stateRef.current.settings,
@@ -523,7 +535,9 @@ export default function App() {
     setSettingsOpen(false);
     setNotice({ tone: 'success', text: 'Settings saved.' });
 
-    if (stateRef.current.settings.autoDeleteExpired) {
+    const queueNeedsReview = stateRef.current.meta.queueReviewRequired
+      || ((stateRef.current.meta.remoteRevision || 0) <= 0 && stateRef.current.queue.length > 0);
+    if (!queueNeedsReview && stateRef.current.settings.autoDeleteExpired) {
       const purged = purgeExpiredLocally(stateRef.current, t);
       if (purged.removed.length > 0) {
         updateState(() => purged.state);
