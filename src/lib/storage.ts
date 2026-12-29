@@ -168,7 +168,8 @@ export function loadState(): AppState {
     const meta: SyncMeta = {
       rev: Math.max(metaRev, maxQueueRev),
       remoteRevision,
-      // Legacy work is quarantined separately and never blocks new operations.\n      queueReviewRequired: false,
+      // Legacy work is quarantined separately and never blocks new operations.
+      queueReviewRequired: false,
       lastSyncAt: typeof metaRaw.lastSyncAt === 'string' ? metaRaw.lastSyncAt : null,
       lastError: typeof metaRaw.lastError === 'string' ? metaRaw.lastError : null,
     };
