@@ -211,9 +211,9 @@ export function singleExpirationFor(
     return addTradingDaysAfter(registeredDate, NDOG_TRADING_DAYS_DEFAULT);
   }
   if (kind === '1ST P.FVG') {
-    return addTradingDaysAfter(registeredDate, PFVG_TRADING_DAYS_DEFAULT);
+    return addTradingDaysAfter(registeredDate, PFVG_TRADING_DAYS_DEFAULT - 1);
   }
-  return addTradingDaysAfter(registeredDate, RTH_ORG_DEFAULT_TRADING_DAYS);
+  return addTradingDaysAfter(registeredDate, RTH_ORG_DEFAULT_TRADING_DAYS - 1);
 }
 
 /** Expiration for single-expiration kinds using full settings. */
@@ -483,8 +483,6 @@ export function evaluateRegistration(
   today: ISODate,
   _settings: Settings = DEFAULT_SETTINGS,
 ): RegistrationView {
-  const [w5, w7, w8] = settings.nwogWeeks;
-
   let legs: ExpirationLeg[];
   if (record.kind === 'NWOG') {
     // All three dates must be in the past before the registration is EXPIRED.
