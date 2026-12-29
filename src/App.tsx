@@ -752,7 +752,7 @@ export default function App() {
           </div>
         </section>
 
-        {queueReviewActive && (
+        {pendingCount > 0 && (
           <section className="panel" aria-labelledby="queue-review-title" style={{ marginBottom: 20 }}>
             <div className="panel__head">
               <div>
