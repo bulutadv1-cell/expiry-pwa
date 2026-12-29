@@ -16,6 +16,7 @@ export interface DeletionTombstone { id: string; deleted_at: string; }
 export interface SyncMeta {
   rev: number;
   remoteRevision: number;
+  queueReviewRequired: boolean;
   lastSyncAt: string | null;
   lastError: string | null;
 }
@@ -71,7 +72,7 @@ export function createDefaultState(): AppState {
     records: [],
     queue: [],
     settings: { ...DEFAULT_SETTINGS },
-    meta: { rev: 0, remoteRevision: 0, lastSyncAt: null, lastError: null },
+    meta: { rev: 0, remoteRevision: 0, queueReviewRequired: false, lastSyncAt: null, lastError: null },
   };
 }
 
@@ -161,6 +162,7 @@ export function loadState(): AppState {
     const meta: SyncMeta = {
       rev: Math.max(metaRev, maxQueueRev),
       remoteRevision,
+      queueReviewRequired: Boolean(metaRaw.queueReviewRequired),
       lastSyncAt: typeof metaRaw.lastSyncAt === 'string' ? metaRaw.lastSyncAt : null,
       lastError: typeof metaRaw.lastError === 'string' ? metaRaw.lastError : null,
     };
