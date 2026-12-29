@@ -145,7 +145,7 @@ export default function App() {
   const flushQueue = useCallback(async (): Promise<void> => {
     const current = stateRef.current;
     const url = current.settings.sheetUrl.trim();
-    if (!url || current.queue.length === 0) return;
+    if (!url || current.queue.length === 0 || current.meta.queueReviewRequired) return;
     if (!navigator.onLine) {
       throw new Error('You are offline. Pending changes will sync when the connection returns.');
     }
@@ -193,7 +193,8 @@ export default function App() {
         if (purged.removed.length > 0) updateState(() => purged.state);
       }
 
-      await flushQueue();
+      const needsLegacyQueueReview = pull && (stateRef.current.meta.remoteRevision || 0) <= 0 && stateRef.current.queue.length > 0;
+      if (!needsLegacyQueueReview) await flushQueue();
 
       if (pull) {
         const url = stateRef.current.settings.sheetUrl.trim();
@@ -205,7 +206,7 @@ export default function App() {
           const snapshot = await listRemote(url, token);
           updateState((prev) => {
             const merged = mergeRemoteIntoState(prev, snapshot.records, pulledToday, snapshot.tombstones, true);
-            return { ...merged, meta: { ...merged.meta, remoteRevision: snapshot.revision } };
+            return { ...merged, meta: { ...merged.meta, remoteRevision: snapshot.revision, queueReviewRequired: prev.queue.length > 0 || prev.meta.queueReviewRequired } };
           });
         } else {
           // Normal operation: fetch only events newer than this device's cursor.
@@ -220,8 +221,12 @@ export default function App() {
             return { ...merged, meta: { ...merged.meta, remoteRevision: delta.revision } };
           });
         }
-        // Push only local reconciliation operations created by the merge.
-        await flushQueue();
+        // Legacy offline operations are held until the user explicitly reviews and approves them.
+        if (stateRef.current.meta.queueReviewRequired) {
+          setNotice({ tone: 'info', text: `Cloud snapshot loaded. ${stateRef.current.queue.length} older pending operations were preserved and paused to prevent overwriting newer cloud data. Review the records before using Sync now.` });
+        } else {
+          await flushQueue();
+        }
       }
 
       updateState((prev) => ({
@@ -544,8 +549,13 @@ export default function App() {
       setNotice({ tone: 'error', text: 'You are offline. Pending changes will sync when the connection returns.' });
       return;
     }
+    if (stateRef.current.meta.queueReviewRequired) {
+      const count = stateRef.current.queue.length;
+      if (!window.confirm(`This device has ${count} older pending operations. Syncing will apply them to Google Sheets and may overwrite newer cloud data. Continue only after reviewing the records and exporting a backup. Proceed?`)) return;
+      updateState((prev) => ({ ...prev, meta: { ...prev.meta, queueReviewRequired: false } }));
+    }
     void handleStartupTriggers(true);
-  }, [handleStartupTriggers]);
+  }, [handleStartupTriggers, updateState]);
 
   const handleExport = useCallback(() => {
     const payload = JSON.stringify({ format: 'expiry-pwa-export', version: 1, exported_at: new Date().toISOString(), records: stateRef.current.records }, null, 2);
