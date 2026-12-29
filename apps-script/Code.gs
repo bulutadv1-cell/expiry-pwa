@@ -375,7 +375,7 @@ function getChangeSheet_(ss) {
 }
 function currentRevision_(sheet) {
   var last = sheet.getLastRow();
-  return last < 2 ? 0 : (Number(sheet.getRange(last, 1).getValue()) || 0);
+  return last < 2 ? 0 : (Number(sheet.getRange(last, 1).getValues()[0][0]) || 0);
 }
 function appendChange_(sheet, type, id, record) {
   var revision = currentRevision_(sheet) + 1;
