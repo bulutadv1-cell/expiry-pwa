@@ -85,7 +85,10 @@ export function SettingsModal({ settings, queueLength, lastSyncAt, lastError, sy
               {lastError && <div className="sync-board__error" role="status"><span>Last error</span><strong>{lastError}</strong></div>}
             </div>
             <div className="cleanup-row"><span className="field__hint">Changes sync immediately when online. Offline changes remain queued and retry on reconnect or manual sync.</span>
-              <button type="button" className="btn btn--ghost btn--sm" onClick={onSyncNow} disabled={!settings.sheetUrl || syncing || !online}><SyncIcon width={14} height={14} /> {syncing ? 'Syncing…' : 'Sync now'}</button>
+              <div className="cleanup-row__actions">
+                {settings.sheetUrl && <a href="https://docs.google.com/spreadsheets/d/1lXdrCxtj3B_28fGhk0qDtCTIQRoG63s_F-ISRqLwoAg/edit?gid=1136039503#gid=1136039503" target="_blank" rel="noopener noreferrer" className="btn btn--ghost btn--sm open-sheet-link" title="Open Google Sheet"><SheetIcon width={14} height={14} /> Open Sheet</a>}
+                <button type="button" className="btn btn--ghost btn--sm" onClick={onSyncNow} disabled={!settings.sheetUrl || syncing || !online}><SyncIcon width={14} height={14} /> {syncing ? 'Syncing…' : 'Sync now'}</button>
+              </div>
             </div>
           </section>
           {installAvailable && <section className="settings-section"><h3 className="settings-section__title"><DownloadIcon width={15} height={15} /> Install</h3><div className="cleanup-row"><span className="field__hint">Install Expiry as a standalone app on this device.</span><button type="button" className="btn btn--ghost btn--sm" onClick={onInstall}><DownloadIcon width={14} height={14} /> Install app</button></div></section>}
