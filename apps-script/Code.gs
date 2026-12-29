@@ -74,8 +74,9 @@ function doPost(e) {
     var lock = LockService.getScriptLock();
     lock.waitLock(LOCK_TIMEOUT_MS);
     try {
-      var sheet = getSheet_();
-      var tombstoneSheet = getTombstoneSheet_();
+      var spreadsheet = getSpreadsheet_();
+      var sheet = getSheet_(spreadsheet);
+      var tombstoneSheet = getTombstoneSheet_(spreadsheet);
       var records = readRecords_(sheet);
 
       if (action === 'list') {
@@ -227,8 +228,8 @@ function getSpreadsheet_() {
   return spreadsheet;
 }
 
-function getSheet_() {
-  var spreadsheet = getSpreadsheet_();
+function getSheet_(spreadsheet) {
+  spreadsheet = spreadsheet || getSpreadsheet_();
   var sheet = spreadsheet.getSheetByName(SHEET_NAME);
   if (!sheet) {
     sheet = spreadsheet.insertSheet(SHEET_NAME);
@@ -338,8 +339,8 @@ function rewriteSheet_(sheet, records) {
 // Permanent deletion tombstones — retained so stale offline clients cannot resurrect rows.
 // ---------------------------------------------------------------------------
 
-function getTombstoneSheet_() {
-  var ss = getSpreadsheet_();
+function getTombstoneSheet_(ss) {
+  ss = ss || getSpreadsheet_();
   var sheet = ss.getSheetByName(TOMBSTONES_SHEET_NAME);
   if (!sheet) sheet = ss.insertSheet(TOMBSTONES_SHEET_NAME);
   if (sheet.getLastRow() === 0) {
