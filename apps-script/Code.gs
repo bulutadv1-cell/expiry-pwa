@@ -120,6 +120,8 @@ function doPost(e) {
           rewriteSheet_(sheet, kept);
           recordChangeDiff_(changeSheet, tombstoneSheet, records, kept);
           rebuildDashboardSafe_();
+        } else {
+          appendChange_(changeSheet, 'delete', targetId, null);
         }
         return json_({ ok: true, upserts: 0, deletes: removed, revision: currentRevision_(changeSheet) });
       }
@@ -149,6 +151,11 @@ function doPost(e) {
         var diff = before - working.length;
         if (diff > 0) {
           deleteCount += diff;
+          changed = true;
+        } else {
+          // Even an already-absent id needs a deletion event so other devices
+          // can discard stale offline copies instead of resurrecting them.
+          appendChange_(changeSheet, 'delete', deleteId, null);
           changed = true;
         }
       }
