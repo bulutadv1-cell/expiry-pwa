@@ -135,6 +135,9 @@ function doPost(e) {
       if (action === 'delete') {
         var targetId = text_(payload.id);
         if (!targetId) throw new Error('Missing id.');
+        // A repeated delete for an ID already covered by a permanent tombstone
+        // must not create another change-log revision.
+        var targetWasAlreadyDeleted = !!findTombstone_(tombstoneSheet, targetId);
         recordTombstone_(tombstoneSheet, targetId, new Date().toISOString());
         var kept = [];
         var removed = 0;
@@ -146,7 +149,7 @@ function doPost(e) {
           rewriteSheet_(sheet, kept);
           recordChangeDiff_(changeSheet, tombstoneSheet, records, kept);
           rebuildDashboardAfterUnlock = true;
-        } else {
+        } else if (!targetWasAlreadyDeleted) {
           appendChange_(changeSheet, 'delete', targetId, null);
         }
         return json_({ ok: true, upserts: 0, deletes: removed });
@@ -169,6 +172,9 @@ function doPost(e) {
       for (var d = 0; d < deletesPayload.length; d += 1) {
         var deleteId = text_(deletesPayload[d]);
         if (!deleteId) continue;
+        // Tombstones are permanent; only the first delete for an ID needs
+        // a new delete event. Replayed offline queues become idempotent.
+        var deleteWasAlreadyTombstoned = !!findTombstone_(tombstoneSheet, deleteId);
         recordTombstone_(tombstoneSheet, deleteId, new Date().toISOString());
         var before = working.length;
         working = working.filter(function (record) {
@@ -178,9 +184,9 @@ function doPost(e) {
         if (diff > 0) {
           deleteCount += diff;
           changed = true;
-        } else {
-          // Even an already-absent id needs a deletion event so other devices
-          // can discard stale offline copies instead of resurrecting them.
+        } else if (!deleteWasAlreadyTombstoned) {
+          // Publish the first delete event even if the record is already absent.
+          // Later retries are covered by the permanent tombstone and are no-ops.
           appendChange_(changeSheet, 'delete', deleteId, null);
           changed = true;
         }
