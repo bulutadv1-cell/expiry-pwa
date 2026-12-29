@@ -336,7 +336,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     });
     expect(app.env.lockWaits).toBe(0);
 
-    expect(app.post({ action: 'list', token: 'secret' })).toEqual({ ok: true, records: [], tombstones: [] });
+    expect(app.post({ action: 'list', token: 'secret' })).toEqual({ ok: true, records: [], tombstones: [], revision: 0 });
     expect(app.env.lockWaitMs).toEqual([30000]);
     expect(app.env.lockWaits).toBe(1);
     expect(app.env.lockReleases).toBe(1);
@@ -394,7 +394,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     const upsert = (record) => app.post({ action: 'upsert', record });
     const list = () => app.post({ action: 'list' }).records;
 
-    expect(upsert(makeRecord({ id: 'r1' }))).toEqual({ ok: true, upserts: 1, deletes: 0 });
+    expect(upsert(makeRecord({ id: 'r1' }))).toMatchObject({ ok: true, upserts: 1, deletes: 0, revision: 1 });
     expect(list()).toHaveLength(1);
     expect(list()[0]).toMatchObject({
       id: 'r1',
@@ -507,6 +507,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
       ok: true,
       upserts: 1,
       deletes: 0,
+      revision: 3,
     });
 
     const records = app.post({ action: 'list' }).records;
@@ -590,6 +591,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
       ok: true,
       upserts: 0,
       deletes: 0,
+      revision: 4,
     });
     expect(app.post({ action: 'delete', id: 'a' })).toEqual({
       ok: true,
