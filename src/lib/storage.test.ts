@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createRegistration } from './expiry';
-import { applySettings, createDefaultState, enqueueDelete, enqueueUpsert, mergeRemoteIntoState } from './storage';
+import { applySettings, createDefaultState, enqueueDelete, enqueueUpsert, mergeRemoteIntoState, reconcilePausedQueueWithSnapshot } from './storage';
 
 describe('local sync queue', () => {
   it('coalesces updates and permanent deletes by id', () => {
@@ -82,4 +82,59 @@ describe('Last Write Wins merge', () => {
     expect(merged.queue).toHaveLength(0);
   });
 
+});
+
+describe('paused queue reconciliation', () => {
+  it('clears a pending delete only when the row is absent and its tombstone exists', () => {
+    const state = enqueueDelete(createDefaultState(), 'already-deleted');
+    const result = reconcilePausedQueueWithSnapshot(
+      { ...state, meta: { ...state.meta, queueReviewRequired: true } },
+      [],
+      [{ id: 'already-deleted', deleted_at: '2026-08-19T00:00:00.000Z' }],
+      42,
+    );
+    expect(result.queue).toHaveLength(0);
+    expect(result.meta.queueReviewRequired).toBe(false);
+    expect(result.meta.remoteRevision).toBe(42);
+  });
+
+  it('keeps a delete paused if the cloud has no matching tombstone', () => {
+    const state = enqueueDelete(createDefaultState(), 'unknown-delete');
+    const result = reconcilePausedQueueWithSnapshot(state, [], [], 42);
+    expect(result.queue).toHaveLength(1);
+    expect(result.meta.queueReviewRequired).toBe(true);
+  });
+
+  it('clears an upsert only when the cloud has the same ID at an equal or newer timestamp', () => {
+    const local = createRegistration('NDOG', '2026-08-18', 5, 'same', '2026-08-19T00:00:00.000Z');
+    const state = enqueueUpsert(createDefaultState(), local);
+    const remote = { ...local, updated_at: '2026-08-20T00:00:00.000Z' };
+    const result = reconcilePausedQueueWithSnapshot(state, [remote], [], 43);
+    expect(result.queue).toHaveLength(0);
+    expect(result.records[0].updated_at).toBe(remote.updated_at);
+    expect(result.meta.queueReviewRequired).toBe(false);
+  });
+
+  it('preserves unresolved local-only records as paused upserts and never queues deletes', () => {
+    const local = createRegistration('NDOG', '2026-08-18', 5, 'local-only', '2026-08-18T00:00:00.000Z');
+    const state = { ...createDefaultState(), records: [local], meta: { ...createDefaultState().meta, queueReviewRequired: true } };
+    const result = reconcilePausedQueueWithSnapshot(state, [], [], 44);
+    expect(result.records.map((item) => item.id)).toContain('local-only');
+    expect(result.queue).toEqual([{ id: 'local-only', type: 'upsert', record: local, rev: 1 }]);
+    expect(result.meta.queueReviewRequired).toBe(true);
+    expect(result.queue.every((op) => op.type !== 'delete')).toBe(true);
+  });
+
+  it('does not queue a remote logical duplicate for deletion during read-only reconciliation', () => {
+    const local = createRegistration('NDOG', '2026-08-18', 5, 'local', '2026-08-18T00:00:00.000Z');
+    const remoteDuplicate = createRegistration('NDOG', '2026-08-18', 5, 'remote-duplicate', '2026-08-19T00:00:00.000Z');
+    const result = reconcilePausedQueueWithSnapshot(
+      { ...createDefaultState(), records: [local] },
+      [remoteDuplicate],
+      [],
+      45,
+    );
+    expect(result.records.map((item) => item.id)).toEqual(['local']);
+    expect(result.queue).toHaveLength(0);
+  });
 });
