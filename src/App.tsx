@@ -346,6 +346,7 @@ export default function App() {
         recovered.settings.sheetUrl = connection.sheetUrl;
         recovered.settings.syncToken = connection.syncToken;
         recovered.meta.lastSyncAt = new Date().toISOString();
+        recovered.meta.remoteRevision = remote.revision;
         if (!saveRecoveredState(recovered)) throw new Error('Recovered records could not be saved to LocalStorage.');
         stateRef.current = recovered;
         setState(recovered);
