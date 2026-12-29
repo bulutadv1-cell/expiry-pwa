@@ -754,7 +754,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
 
   it('uses SHEET_ID for standalone scripts, otherwise the bound spreadsheet', () => {
     const standalone = createHarness({ sheetId: 'sheet-123', activeSheet: false });
-    expect(standalone.post({ action: 'list' })).toEqual({ ok: true, records: [] });
+    expect(standalone.post({ action: 'list' })).toEqual({ ok: true, records: [], tombstones: [] });
     expect(standalone.env.openByIdCalls).toEqual(['sheet-123']);
     expect(standalone.sheet().data[0]).toEqual(HEADERS);
 
