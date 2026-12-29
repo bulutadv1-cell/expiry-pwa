@@ -394,7 +394,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     const upsert = (record) => app.post({ action: 'upsert', record });
     const list = () => app.post({ action: 'list' }).records;
 
-    expect(upsert(makeRecord({ id: 'r1' }))).toMatchObject({ ok: true, upserts: 1, deletes: 0, revision: 1 });
+    expect(upsert(makeRecord({ id: 'r1' }))).toEqual({ ok: true, upserts: 1, deletes: 0 });
     expect(list()).toHaveLength(1);
     expect(list()[0]).toMatchObject({
       id: 'r1',
@@ -507,7 +507,6 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
       ok: true,
       upserts: 1,
       deletes: 0,
-      revision: 3,
     });
 
     const records = app.post({ action: 'list' }).records;
@@ -591,7 +590,6 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
       ok: true,
       upserts: 0,
       deletes: 0,
-      revision: 4,
     });
     expect(app.post({ action: 'delete', id: 'a' })).toEqual({
       ok: true,
