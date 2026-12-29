@@ -327,7 +327,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     const app = createHarness({ token: 'secret' });
     const info = app.get();
     expect(info).toMatchObject({ ok: true, service: 'expiry-sheets', tokenRequired: true });
-    expect(info.actions).toEqual(['list', 'upsert', 'delete', 'sync']);
+    expect(info.actions).toEqual(['list', 'changes', 'upsert', 'delete', 'sync']);
 
     expect(app.post({ action: 'list' })).toEqual({ ok: false, error: 'Invalid access token.' });
     expect(app.post({ action: 'list', token: 'wrong' })).toEqual({
@@ -367,7 +367,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
     });
     expect(app.post({ action: 'archive', token: 'secret' })).toEqual({
       ok: false,
-      error: 'Unknown action. Use list, upsert, delete or sync.',
+      error: 'Unknown action. Use list, changes, upsert, delete or sync.',
     });
 
     const before = app.post({ action: 'list', token: 'secret' }).records;
@@ -787,7 +787,7 @@ describe('Apps Script endpoint (apps-script/Code.gs)', () => {
 
   it('uses SHEET_ID for standalone scripts, otherwise the bound spreadsheet', () => {
     const standalone = createHarness({ sheetId: 'sheet-123', activeSheet: false });
-    expect(standalone.post({ action: 'list' })).toEqual({ ok: true, records: [], tombstones: [] });
+    expect(standalone.post({ action: 'list' })).toEqual({ ok: true, records: [], tombstones: [], revision: 0 });
     expect(standalone.env.openByIdCalls).toEqual(['sheet-123']);
     expect(standalone.sheet().data[0]).toEqual(HEADERS);
 
