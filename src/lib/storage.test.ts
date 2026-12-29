@@ -32,6 +32,15 @@ describe('Last Write Wins merge', () => {
     const merged=mergeRemoteIntoState({...createDefaultState(),records:[local]},[remote],'2026-08-20');
     expect(merged.records[0].display_name).toBe('REMOTE NEWER');
   });
+  it('clears a pending upsert when the cloud already has an equal or newer version', () => {
+    const local = createRegistration('NDOG', '2026-08-18', 5, 'same-id', '2026-08-19T00:00:00.000Z');
+    const pending = enqueueUpsert({ ...createDefaultState(), records: [local] }, local);
+    const remote = { ...local, display_name: 'REMOTE NEWER', updated_at: '2026-08-20T00:00:00.000Z' };
+    const merged = mergeRemoteIntoState(pending, [remote], '2026-08-21', [], false);
+    expect(merged.queue.some((op) => op.id === local.id)).toBe(false);
+    expect(merged.records[0].display_name).toBe('REMOTE NEWER');
+  });
+
   it('does not resurrect a local record older than a server deletion tombstone', () => {
     const stale = createRegistration('NDOG', '2026-08-18', 5, 'deleted-id', '2026-08-18T00:00:00.000Z');
     const merged = mergeRemoteIntoState(
