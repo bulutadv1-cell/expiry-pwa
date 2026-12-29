@@ -32,6 +32,30 @@ describe('Last Write Wins merge', () => {
     const merged=mergeRemoteIntoState({...createDefaultState(),records:[local]},[remote],'2026-08-20');
     expect(merged.records[0].display_name).toBe('REMOTE NEWER');
   });
+  it('does not resurrect a local record older than a server deletion tombstone', () => {
+    const stale = createRegistration('NDOG', '2026-08-18', 5, 'deleted-id', '2026-08-18T00:00:00.000Z');
+    const merged = mergeRemoteIntoState(
+      { ...createDefaultState(), records: [stale] },
+      [],
+      '2026-08-20',
+      [{ id: 'deleted-id', deleted_at: '2026-08-19T00:00:00.000Z' }],
+    );
+    expect(merged.records).toHaveLength(0);
+    expect(merged.queue.some((op) => op.id === 'deleted-id')).toBe(false);
+  });
+
+  it('allows a genuinely newer local edit to supersede a tombstone', () => {
+    const newer = createRegistration('NDOG', '2026-08-18', 5, 'deleted-id', '2026-08-20T00:00:00.000Z');
+    const merged = mergeRemoteIntoState(
+      { ...createDefaultState(), records: [newer] },
+      [],
+      '2026-08-20',
+      [{ id: 'deleted-id', deleted_at: '2026-08-19T00:00:00.000Z' }],
+    );
+    expect(merged.records.map((record) => record.id)).toEqual(['deleted-id']);
+    expect(merged.queue.some((op) => op.id === 'deleted-id' && op.type === 'upsert')).toBe(true);
+  });
+
   it('queues a remote logical duplicate for deletion', () => {
     const local=createRegistration('NDOG','2026-08-18',5,'local','2026-08-18T00:00:00.000Z');
     const duplicate=createRegistration('NDOG','2026-08-18',5,'remote-duplicate','2026-08-19T00:00:00.000Z');
