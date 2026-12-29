@@ -477,14 +477,13 @@ export default function App() {
       return;
     }
     updateState((prev) => applySettings(prev, nextSettings));
-    const t = refreshToday();
     setSettingsOpen(false);
     setNotice({ tone: 'success', text: 'Settings saved.' });
 
     if (stateRef.current.settings.sheetUrl.trim() && navigator.onLine) {
       void handleStartupTriggers(true);
     }
-  }, [refreshToday, updateState, handleStartupTriggers]);
+  }, [updateState, handleStartupTriggers]);
 
   const handleManualSync = useCallback(() => {
     if (!stateRef.current.settings.sheetUrl.trim()) {
