@@ -117,6 +117,9 @@ function doPost(e) {
       if (!Array.isArray(upsertsPayload)) throw new Error('"upserts" must be an array.');
       if (!Array.isArray(deletesPayload)) throw new Error('"deletes" must be an array.');
 
+      // Validate the entire batch before persisting any tombstone or row mutation.
+      for (var v = 0; v < upsertsPayload.length; v += 1) normalizeRecord_(upsertsPayload[v]);
+
       var working = records.slice();
       var deleteCount = 0;
       var changed = false;
@@ -407,7 +410,6 @@ function applyUpsert_(records, raw, tombstoneSheet) {
     var deletedAt = Date.parse(tombstone.deleted_at || '');
     var incomingAt = Date.parse(record.updated_at || '');
     if (Number.isFinite(deletedAt) && (!Number.isFinite(incomingAt) || incomingAt <= deletedAt)) return 0;
-    removeTombstone_(tombstoneSheet, record.id);
   }
   var collisions = [];
 
@@ -429,6 +431,7 @@ function applyUpsert_(records, raw, tombstoneSheet) {
     }
   }
 
+  if (tombstone) removeTombstone_(tombstoneSheet, record.id);
   for (var j = collisions.length - 1; j >= 0; j -= 1) {
     records.splice(collisions[j], 1);
   }
