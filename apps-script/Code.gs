@@ -175,7 +175,7 @@ function doPost(e) {
       if (changed) {
         rewriteSheet_(sheet, working);
         recordChangeDiff_(changeSheet, tombstoneSheet, records, working);
-        rebuildDashboardSafe_();
+        rebuildDashboardAfterUnlock = true;
       }
       return json_({ ok: true, upserts: upsertCount, deletes: deleteCount });
     } finally {
@@ -838,7 +838,7 @@ function rebuildExpiryDashboard() {
 
 function sortRegistrationsByExpiry_() {
   var lock = LockService.getScriptLock();
-  lock.waitLock(LOCK_TIMEOUT_MS);
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) throw new Error('Another sync is running. Retry shortly.');
   try {
     var sheet = getSheet_();
     var records = readRecords_(sheet);
@@ -850,10 +850,10 @@ function sortRegistrationsByExpiry_() {
       return ta - tb;
     });
     rewriteSheet_(sheet, records);
-    rebuildExpiryDashboard();
   } finally {
     lock.releaseLock();
   }
+  rebuildExpiryDashboard();
 }
 
 function formatRegistrationsSheet_(sheet) {
